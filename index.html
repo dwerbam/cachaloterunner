@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cachaloterunner</title>
+<style>
+  :root { color-scheme: dark; --bg:#0d1117; --panel:#161b22; --line:#30363d; --txt:#e6edf3; --dim:#8b949e; --go:#2ea043; --stop:#da3633; --fast:#f0883e; --slow:#58a6ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--txt); font-family: system-ui, -apple-system, sans-serif; display:flex; flex-direction:column; align-items:center; padding:16px; gap:12px; }
+  main { width:100%; max-width:420px; display:flex; flex-direction:column; gap:12px; }
+  h1 { font-size:20px; margin:0; text-align:center; letter-spacing:.5px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  button { font:inherit; border:0; border-radius:8px; padding:14px; min-height:48px; color:#fff; background:#21262d; border:1px solid var(--line); width:100%; }
+  button:disabled { opacity:.45; }
+  button.go { background:var(--go); border-color:var(--go); font-weight:600; }
+  button.stop { background:var(--stop); border-color:var(--stop); font-weight:600; }
+  .row { display:flex; gap:8px; }
+  .row > * { flex:1; }
+  .seg { display:flex; gap:8px; }
+  .seg button.on { background:var(--slow); border-color:var(--slow); color:#04131f; font-weight:600; }
+  label { color:var(--dim); font-size:12px; display:block; margin-bottom:4px; }
+  .status { font-size:13px; color:var(--dim); text-align:center; min-height:1.2em; word-break:break-word; }
+  .status.ok { color:#3fb950; }
+  .status.err { color:#f85149; }
+  .speed { font-size:64px; font-weight:700; text-align:center; line-height:1; font-variant-numeric: tabular-nums; }
+  .speed small { font-size:18px; color:var(--dim); font-weight:400; }
+  .metrics { display:flex; gap:8px; margin-top:10px; }
+  .metric { flex:1; text-align:center; }
+  .metric b { display:block; font-size:22px; font-variant-numeric: tabular-nums; }
+  .metric span { font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:.4px; }
+  .phase { font-size:15px; text-align:center; color:var(--dim); margin-top:8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>cachaloterunner</h1>
+
+  <div class="card">
+    <div class="row">
+      <button id="connect">Conectar cinta</button>
+      <button id="disconnect" hidden>Desconectar</button>
+    </div>
+    <div id="status" class="status" style="margin-top:8px">Sin conexión</div>
+  </div>
+
+  <div class="card">
+    <label>Duración</label>
+    <div class="seg">
+      <button id="m30" class="on">30 min</button>
+      <button id="m60">60 min</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="start" class="go" disabled>Iniciar</button>
+      <button id="stop" class="stop" disabled>Parar</button>
+    </div>
+    <div id="phase" class="phase">5.4 km/h 2 min · 8.6 km/h 1 min · repetir</div>
+  </div>
+
+  <div class="card">
+    <div id="speed" class="speed">--<small> km/h</small></div>
+    <div class="phase" id="delta">Listo</div>
+    <div class="metrics">
+      <div class="metric"><b id="left">00:00</b><span>restante</span></div>
+      <div class="metric"><b id="cycles">0/0</b><span>bloques</span></div>
+    </div>
+  </div>
+</main>
+
+<script>
+// FTMS (Fitness Machine Service)
+const FTMS_SERVICE = 0x1826;
+const TREADMILL_DATA_CHAR = 0x2acd;
+const CONTROL_POINT_CHAR = 0x2ad9;
+
+const PROGRAM = [
+  { speed: 5.4, seconds: 120 },
+  { speed: 8.6, seconds: 60 }
+];
+// ponytail: cinta real; se reenvía la velocidad objetivo cada tanto por si la cinta
+// vuelve a su velocidad por defecto tras el arranque. Ajustar aquí si hiciera falta.
+const REASSERT_MS = 15000;
+// ponytail: margen para que la cinta arranque antes del primer comando de velocidad.
+const START_DELAY_MS = 1500;
+
+function buildSchedule(minutes, program = PROGRAM) {
+  let left = Math.round(minutes * 60);
+  const out = [];
+  while (left > 0) {
+    for (const b of program) {
+      if (left <= 0) break;
+      const seconds = Math.min(b.seconds, left);
+      out.push({ speed: b.speed, seconds });
+      left -= seconds;
+    }
+  }
+  return out;
+}
+
+// tramo activo para un segundo transcurrido; null si el entrenamiento terminó
+function phaseAt(schedule, elapsed) {
+  let t = elapsed;
+  for (let i = 0; i < schedule.length; i++) {
+    const b = schedule[i];
+    if (t < b.seconds) return { i, speed: b.speed, remaining: b.seconds - t };
+    t -= b.seconds;
+  }
+  return null;
+}
+
+function fmt(totalSeconds) {
+  const s = Math.max(0, Math.ceil(totalSeconds));
+  const m = Math.floor(s / 60);
+  return String(m).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+
+// --- estado ---
+const $ = id => document.getElementById(id);
+let device = null;
+let control = null;
+let hasControl = false;
+let running = false;
+let schedule = [];
+let runStart = 0;
+let lastSpeedIdx = -1;
+let lastSpeedSent = 0;
+let timer = null;
+let wakeLock = null;
+let minutes = 30;
+
+function setStatus(msg, cls = '') {
+  const el = $('status');
+  el.textContent = msg;
+  el.className = 'status ' + cls;
+}
+
+// --- BLE ---
+async function connect() {
+  if (!navigator.bluetooth) {
+    setStatus('Web Bluetooth no disponible: usa Chrome Android por HTTPS', 'err');
+    return;
+  }
+  try {
+    device = await navigator.bluetooth.requestDevice({ filters: [{ services: [FTMS_SERVICE] }] });
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(FTMS_SERVICE);
+    try {
+      await service.getCharacteristic(TREADMILL_DATA_CHAR); // solo para validar que existe FTMS
+    } catch (e) { /* cinta sin datos: no impide controlar */ }
+    control = await service.getCharacteristic(CONTROL_POINT_CHAR);
+    await control.startNotifications();
+    control.addEventListener('characteristicvaluechanged', onControlResponse);
+    setStatus('Conectada: ' + (device.name || 'cinta'), 'ok');
+    $('connect').hidden = true;
+    $('disconnect').hidden = false;
+    $('start').disabled = false;
+    await sendCommand([0x00]); // tomar control
+  } catch (e) {
+    console.error(e);
+    setStatus('Error al conectar: ' + e.message, 'err');
+  }
+}
+
+function disconnect() {
+  if (device && device.gatt.connected) device.gatt.disconnect();
+  else onDisconnected();
+}
+
+function onDisconnected() {
+  running = false;
+  clearInterval(timer);
+  timer = null;
+  releaseWake();
+  hasControl = false;
+  control = null;
+  $('connect').hidden = false;
+  $('disconnect').hidden = true;
+  $('start').disabled = true;
+  $('stop').disabled = true;
+  setStatus('Desconectada');
+  if (schedule.length && lastSpeedIdx >= 0) $('delta').textContent = 'Entrenamiento interrumpido';
+}
+
+function onControlResponse(e) {
+  const v = e.target.value;
+  if (v.byteLength >= 3 && v.getUint8(0) === 0x80) {
+    const op = v.getUint8(1);
+    const res = v.getUint8(2);
+    if (op === 0x00 && res === 0x01) {
+      hasControl = true;
+      setStatus('Conectada: ' + (device?.name || 'cinta'), 'ok');
+    } else if (res !== 0x01) {
+      setStatus('Comando rechazado (0x' + res.toString(16) + ')', 'err');
+    }
+  }
+}
+
+async function sendCommand(bytes) {
+  if (!control) return false;
+  try {
+    if (bytes[0] !== 0x00 && !hasControl) {
+      await control.writeValue(new Uint8Array([0x00]));
+    }
+    await control.writeValue(new Uint8Array(bytes));
+    return true;
+  } catch (e) {
+    console.error('writeValue', e);
+    setStatus('Error enviando comando: ' + e.message, 'err');
+    hasControl = false;
+    return false;
+  }
+}
+
+function setSpeed(speed) {
+  const v = Math.round(speed * 100);
+  lastSpeedSent = Date.now();
+  return sendCommand([0x02, v & 0xff, (v >> 8) & 0xff]);
+}
+
+function machineStop() {
+  return sendCommand([0x08, 0x01]);
+}
+
+// --- entrenamiento ---
+async function start() {
+  if (!control) return;
+  schedule = buildSchedule(minutes);
+  lastSpeedIdx = -1;
+  $('cycles').textContent = '0/' + schedule.length;
+  $('speed').innerHTML = '--<small> km/h</small>';
+  $('left').textContent = fmt(minutes * 60);
+  $('delta').textContent = 'Arrancando cinta...';
+  $('start').disabled = true;
+  $('stop').disabled = false;
+  $('m30').disabled = true;
+  $('m60').disabled = true;
+
+  if (!await sendCommand([0x07])) return stop();
+  await keepAwake();
+  await new Promise(r => setTimeout(r, START_DELAY_MS));
+  if (!control) return stop();
+
+  running = true;
+  runStart = Date.now();
+  tick();
+  timer = setInterval(tick, 250);
+}
+
+function tick() {
+  if (!running) return;
+  const elapsed = (Date.now() - runStart) / 1000;
+  const phase = phaseAt(schedule, elapsed);
+  if (!phase) return finish();
+
+  if (phase.i !== lastSpeedIdx) {
+    lastSpeedIdx = phase.i;
+    setSpeed(phase.speed);
+  } else if (Date.now() - lastSpeedSent >= REASSERT_MS) {
+    setSpeed(phase.speed);
+  }
+
+  $('speed').innerHTML = phase.speed.toFixed(1) + '<small> km/h</small>';
+  $('speed').style.color = phase.speed >= 8 ? 'var(--fast)' : 'var(--slow)';
+  $('delta').textContent = 'Tramo ' + (phase.i + 1) + '/' + schedule.length + ' · cambia en ' + fmt(phase.remaining);
+  $('left').textContent = fmt(schedule.reduce((a, b) => a + b.seconds, 0) - elapsed);
+  $('cycles').textContent = (phase.i + 1) + '/' + schedule.length;
+}
+
+async function finish() {
+  stopTimer();
+  await machineStop();
+  $('speed').innerHTML = '0.0<small> km/h</small>';
+  $('speed').style.color = '';
+  $('left').textContent = '00:00';
+  $('delta').textContent = 'Entrenamiento terminado';
+}
+
+function stop() {
+  stopTimer();
+  if (control) machineStop();
+  $('speed').innerHTML = '--<small> km/h</small>';
+  $('speed').style.color = '';
+  $('delta').textContent = 'Detenido';
+}
+
+function stopTimer() {
+  running = false;
+  clearInterval(timer);
+  timer = null;
+  releaseWake();
+  $('start').disabled = !control;
+  $('stop').disabled = true;
+  $('m30').disabled = false;
+  $('m60').disabled = false;
+}
+
+// --- pantalla encendida mientras corre ---
+async function keepAwake() {
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { /* opcional */ }
+}
+function releaseWake() {
+  if (wakeLock) wakeLock.release().catch(() => {});
+  wakeLock = null;
+}
+document.addEventListener('visibilitychange', () => {
+  if (running && document.visibilityState === 'visible' && !wakeLock) keepAwake();
+});
+
+// --- UI ---
+$('connect').onclick = connect;
+$('disconnect').onclick = disconnect;
+$('start').onclick = start;
+$('stop').onclick = stop;
+$('m30').onclick = () => selectMinutes(30);
+$('m60').onclick = () => selectMinutes(60);
+
+function selectMinutes(m) {
+  minutes = m;
+  $('m30').classList.toggle('on', m === 30);
+  $('m60').classList.toggle('on', m === 60);
+}
+
+// --- self-check ---
+function selfCheck() {
+  for (const [m, cycles] of [[30, 10], [60, 20]]) {
+    const s = buildSchedule(m);
+    if (s.length !== cycles * 2) throw new Error('bloques ' + m);
+    if (s.reduce((a, b) => a + b.seconds, 0) !== m * 60) throw new Error('total ' + m);
+    if (s[0].speed !== 5.4 || s[0].seconds !== 120) throw new Error('inicio ' + m);
+    if (s[1].speed !== 8.6 || s[1].seconds !== 60) throw new Error('segundo ' + m);
+    if (s[s.length - 1].speed !== 8.6) throw new Error('fin ' + m);
+    const a = phaseAt(s, 119.5);
+    if (a.i !== 0 || a.speed !== 5.4 || Math.abs(a.remaining - 0.5) > 1e-9) throw new Error('fase a');
+    if (phaseAt(s, 120).speed !== 8.6) throw new Error('fase b');
+    if (phaseAt(s, m * 60) !== null) throw new Error('fase fin');
+  }
+  const odd = buildSchedule(2.5); // 150 s: 120 + 30
+  if (odd.length !== 2 || odd[1].seconds !== 30) throw new Error('parcial');
+  return true;
+}
+selfCheck();
+console.log('cachaloterunner selfcheck ok');
+</script>
+</body>
+</html>
