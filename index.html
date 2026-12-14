@@ -2,67 +2,205 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#04121f">
 <title>cachaloterunner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 <style>
-  :root { color-scheme: dark; --bg:#0d1117; --panel:#161b22; --line:#30363d; --txt:#e6edf3; --dim:#8b949e; --go:#2ea043; --stop:#da3633; --fast:#f0883e; --slow:#58a6ff; }
-  * { box-sizing: border-box; }
-  body { margin:0; min-height:100vh; background:var(--bg); color:var(--txt); font-family: system-ui, -apple-system, sans-serif; display:flex; flex-direction:column; align-items:center; padding:16px; gap:12px; }
+  :root {
+    color-scheme: dark;
+    --abyss:#04121f; --card:rgba(9,32,49,.72); --line:rgba(120,200,255,.16);
+    --txt:#e8f6ff; --dim:#8fb3c9;
+    --slow:#4fd1ff; --fast:#ff9d4d;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; min-height:100%; }
+  body {
+    background:#04121f; color:var(--txt);
+    font-family:'Sora', system-ui, -apple-system, sans-serif;
+    display:flex; justify-content:center; padding:max(16px, env(safe-area-inset-top)) 16px 24px;
+    overflow-x:hidden;
+  }
+
+  /* --- fondo: mar profundo, ballena y burbujas --- */
+  .scene { position:fixed; inset:0; z-index:-1; overflow:hidden;
+    background:radial-gradient(120% 80% at 50% -10%, #0f3a57 0%, #071d2e 42%, #04121f 100%);
+  }
+  .scene::after { content:''; position:absolute; inset:0; transition:background .8s ease;
+    background:radial-gradient(45% 30% at 70% 20%, rgba(79,209,255,.14), transparent 70%),
+               radial-gradient(40% 35% at 15% 75%, rgba(255,157,77,.07), transparent 70%);
+  }
+  .whale { position:absolute; bottom:-4%; left:-12%; width:124%; max-width:none; opacity:.16;
+    filter:drop-shadow(0 0 40px rgba(79,209,255,.25));
+    animation:sway 14s ease-in-out infinite;
+  }
+  @keyframes sway { 0%,100% { transform:translateY(0) rotate(-1.2deg); } 50% { transform:translateY(-14px) rotate(1.2deg); } }
+  .wave { position:absolute; bottom:0; left:0; width:200%; height:120px; }
+  .wave svg { width:100%; height:100%; display:block; }
+  .wave.w1 { animation:drift 18s linear infinite; opacity:.22; }
+  .wave.w2 { animation:drift 26s linear infinite reverse; opacity:.14; }
+  @keyframes drift { from { transform:translateX(0); } to { transform:translateX(-50%); } }
+  .bubbles span { position:absolute; bottom:-30px; left:var(--x); width:var(--s); height:var(--s);
+    border-radius:50%; border:1px solid rgba(140,220,255,.35); background:rgba(140,220,255,.08);
+    animation:rise var(--d) linear infinite; animation-delay:var(--dl);
+  }
+  @keyframes rise {
+    0% { transform:translateY(0) translateX(0); opacity:0; }
+    12% { opacity:.7; }
+    100% { transform:translateY(-108vh) translateX(24px); opacity:0; }
+  }
+
+  /* --- layout --- */
   main { width:100%; max-width:420px; display:flex; flex-direction:column; gap:12px; }
-  h1 { font-size:20px; margin:0; text-align:center; letter-spacing:.5px; }
-  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
-  button { font:inherit; border:0; border-radius:8px; padding:14px; min-height:48px; color:#fff; background:#21262d; border:1px solid var(--line); width:100%; }
-  button:disabled { opacity:.45; }
-  button.go { background:var(--go); border-color:var(--go); font-weight:600; }
-  button.stop { background:var(--stop); border-color:var(--stop); font-weight:600; }
+  header { display:flex; align-items:center; justify-content:center; gap:10px; padding:4px 0 2px; }
+  header svg { width:30px; height:30px; color:var(--slow); }
+  h1 { font-size:19px; font-weight:800; margin:0; letter-spacing:.3px; }
+  .sub { font-size:12px; color:var(--dim); text-align:center; margin:-6px 0 0; letter-spacing:.3px; }
+
+  .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:14px;
+    backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+    box-shadow:0 12px 30px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.04);
+  }
+
+  button { font:inherit; color:var(--txt); border:1px solid var(--line); background:rgba(255,255,255,.05);
+    border-radius:12px; min-height:48px; padding:12px 14px; width:100%; cursor:pointer;
+    display:inline-flex; align-items:center; justify-content:center; gap:8px;
+    transition:transform .12s ease, background .2s, border-color .2s, opacity .2s;
+  }
+  button svg { width:18px; height:18px; flex:none; }
+  button:active:not(:disabled) { transform:scale(.97); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  button:focus-visible { outline:2px solid var(--slow); outline-offset:2px; }
+  button.go { background:linear-gradient(135deg,#16a34a,#22c55e); border-color:transparent; font-weight:600; color:#03130a; }
+  button.stop { background:rgba(239,68,68,.14); border-color:rgba(239,68,68,.45); color:#ffb4b4; font-weight:600; }
   .row { display:flex; gap:8px; }
   .row > * { flex:1; }
+
+  .status { margin-top:10px; font-size:12.5px; color:var(--dim); text-align:center; min-height:1.2em; word-break:break-word; }
+  .status.ok { color:#6ee7b7; }
+  .status.err { color:#fca5a5; }
+
   .seg { display:flex; gap:8px; }
-  .seg button.on { background:var(--slow); border-color:var(--slow); color:#04131f; font-weight:600; }
-  label { color:var(--dim); font-size:12px; display:block; margin-bottom:4px; }
-  .status { font-size:13px; color:var(--dim); text-align:center; min-height:1.2em; word-break:break-word; }
-  .status.ok { color:#3fb950; }
-  .status.err { color:#f85149; }
-  .speed { font-size:64px; font-weight:700; text-align:center; line-height:1; font-variant-numeric: tabular-nums; }
-  .speed small { font-size:18px; color:var(--dim); font-weight:400; }
-  .metrics { display:flex; gap:8px; margin-top:10px; }
-  .metric { flex:1; text-align:center; }
-  .metric b { display:block; font-size:22px; font-variant-numeric: tabular-nums; }
-  .metric span { font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:.4px; }
-  .phase { font-size:15px; text-align:center; color:var(--dim); margin-top:8px; }
+  .seg button { border-radius:12px; font-weight:600; }
+  .seg button.on { background:linear-gradient(135deg,#0ea5e9,#4fd1ff); border-color:transparent; color:#03141f; }
+
+  /* --- dial de velocidad --- */
+  .display { display:flex; flex-direction:column; align-items:center; gap:12px; padding-top:18px; }
+  .dial { --p:0; --ring:var(--slow); position:relative; width:min(72vw, 250px); aspect-ratio:1; border-radius:50%;
+    background:conic-gradient(from -90deg, var(--ring) calc(var(--p) * 1%), rgba(140,220,255,.10) 0);
+    display:grid; place-items:center;
+    box-shadow:0 0 45px -12px var(--ring);
+    transition:box-shadow .4s ease;
+  }
+  .dial::before { content:''; position:absolute; inset:9px; border-radius:50%;
+    background:radial-gradient(circle at 50% 35%, #0c2c42, #051827 75%);
+    border:1px solid rgba(140,220,255,.12);
+  }
+  .dial-inner { position:relative; text-align:center; padding:10px; }
+  .speed { font-size:clamp(54px, 17vw, 74px); font-weight:800; line-height:1; color:var(--txt);
+    font-variant-numeric:tabular-nums; letter-spacing:-2px;
+    text-shadow:0 0 28px rgba(79,209,255,.35);
+  }
+  .speed small { display:block; font-size:12px; font-weight:400; letter-spacing:1.5px; color:var(--dim);
+    text-transform:uppercase; margin-top:4px; }
+  .delta { font-size:13.5px; color:var(--dim); text-align:center; min-height:1.3em; padding:0 8px; }
+
+  .bar { width:100%; height:5px; border-radius:99px; background:rgba(140,220,255,.12); overflow:hidden; margin-top:6px; }
+  .bar i { display:block; height:100%; width:100%; border-radius:99px; transform-origin:left;
+    transform:scaleX(0); background:linear-gradient(90deg, var(--slow), var(--fast));
+    transition:transform .25s linear; }
+  .metrics { width:100%; display:flex; gap:10px; margin-top:8px; }
+  .metric { flex:1; text-align:center; padding:8px 6px; border-radius:12px; background:rgba(255,255,255,.035);
+    border:1px solid rgba(140,220,255,.08); }
+  .metric b { display:block; font-size:21px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .metric span { font-size:10.5px; color:var(--dim); letter-spacing:.6px; text-transform:uppercase; }
+
+  .actions { display:flex; gap:8px; width:100%; }
+  .actions > * { flex:1; }
+  .actions button { min-height:56px; font-size:16px; border-radius:14px; }
+
+  body.running .dial { animation:glow 2.4s ease-in-out infinite; }
+  @keyframes glow { 0%,100% { filter:brightness(1); } 50% { filter:brightness(1.12); } }
+  body.fast .scene::after { background:radial-gradient(45% 30% at 70% 20%, rgba(255,157,77,.16), transparent 70%),
+               radial-gradient(40% 35% at 15% 75%, rgba(79,209,255,.05), transparent 70%); }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration:.001ms !important; animation-iteration-count:1 !important; }
+    .bar i, .dial, .scene::after { transition:none; }
+  }
 </style>
 </head>
 <body>
+<div class="scene" aria-hidden="true">
+  <div class="bubbles">
+    <span style="--x:8%;  --s:10px; --d:13s; --dl:-2s"></span>
+    <span style="--x:22%; --s:6px;  --d:9s;  --dl:-6s"></span>
+    <span style="--x:37%; --s:14px; --d:16s; --dl:-11s"></span>
+    <span style="--x:52%; --s:7px;  --d:11s; --dl:-4s"></span>
+    <span style="--x:68%; --s:11px; --d:15s; --dl:-9s"></span>
+    <span style="--x:82%; --s:6px;  --d:10s; --dl:-1s"></span>
+    <span style="--x:93%; --s:9px;  --d:14s; --dl:-7s"></span>
+  </div>
+  <svg class="whale" viewBox="0 0 1000 320" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M60 160C60 100 140 70 225 82C305 46 425 62 525 112C602 142 660 152 722 142C762 112 802 62 872 40C856 96 856 142 892 192C822 176 762 172 722 172C660 188 602 204 525 222C425 258 305 264 225 244C140 256 68 226 60 160Z" fill="#7fd4ff"/>
+    <circle cx="147" cy="146" r="9" fill="#04121f"/>
+    <path d="M300 232C336 262 380 272 414 264C380 250 348 236 326 216Z" fill="#7fd4ff"/>
+  </svg>
+  <div class="wave w1"><svg viewBox="0 0 1440 120" preserveAspectRatio="none"><path d="M0 60C180 20 360 20 540 60C720 100 900 100 1080 60C1260 20 1350 30 1440 50V120H0Z" fill="#4fd1ff"/></svg></div>
+  <div class="wave w2"><svg viewBox="0 0 1440 120" preserveAspectRatio="none"><path d="M0 80C200 40 380 40 580 80C780 120 940 110 1120 70C1280 36 1380 44 1440 60V120H0Z" fill="#7fd4ff"/></svg></div>
+</div>
+
 <main>
-  <h1>cachaloterunner</h1>
+  <header>
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 13.5c1-3.8 4.4-6 8.3-5.4 2.6.4 4.4 1.8 6.2 3 1.5.9 2.9.9 4.3.2-.3 1.6-.2 2.7.2 3.9-1.6-.5-3-.5-4.5.2-1.8.9-3.6 1.4-5.9 1.4-4.2 0-7.6-1.5-8.6-3.3z"/><circle cx="5.4" cy="11.6" r=".8" fill="#04121f"/></svg>
+    <h1>cachaloterunner</h1>
+  </header>
+  <p class="sub" id="phase">5.4 km/h · 2 min &nbsp;→&nbsp; 8.6 km/h · 1 min &nbsp;·&nbsp; repetir</p>
 
   <div class="card">
     <div class="row">
-      <button id="connect">Conectar cinta</button>
+      <button id="connect">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></svg>
+        Conectar cinta
+      </button>
       <button id="disconnect" hidden>Desconectar</button>
     </div>
-    <div id="status" class="status" style="margin-top:8px">Sin conexión</div>
+    <div id="status" class="status">Sin conexión</div>
   </div>
 
   <div class="card">
-    <label>Duración</label>
     <div class="seg">
       <button id="m30" class="on">30 min</button>
       <button id="m60">60 min</button>
     </div>
-    <div class="row" style="margin-top:12px">
-      <button id="start" class="go" disabled>Iniciar</button>
-      <button id="stop" class="stop" disabled>Parar</button>
-    </div>
-    <div id="phase" class="phase">5.4 km/h 2 min · 8.6 km/h 1 min · repetir</div>
   </div>
 
-  <div class="card">
-    <div id="speed" class="speed">--<small> km/h</small></div>
-    <div class="phase" id="delta">Listo</div>
-    <div class="metrics">
-      <div class="metric"><b id="left">00:00</b><span>restante</span></div>
-      <div class="metric"><b id="cycles">0/0</b><span>bloques</span></div>
+  <div class="card display">
+    <div class="dial" id="dial">
+      <div class="dial-inner">
+        <div id="speed" class="speed">--<small>km/h</small></div>
+      </div>
+    </div>
+    <div id="delta" class="delta">Listo</div>
+    <div style="width:100%">
+      <div class="bar"><i id="totalBar"></i></div>
+      <div class="metrics">
+        <div class="metric"><b id="left">00:00</b><span>restante</span></div>
+        <div class="metric"><b id="cycles">0/0</b><span>tramo</span></div>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="start" class="go" disabled>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>
+        Iniciar
+      </button>
+      <button id="stop" class="stop" disabled>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+        Parar
+      </button>
     </div>
   </div>
 </main>
@@ -121,6 +259,7 @@ let control = null;
 let hasControl = false;
 let running = false;
 let schedule = [];
+let totalSeconds = 0;
 let runStart = 0;
 let lastSpeedIdx = -1;
 let lastSpeedSent = 0;
@@ -132,6 +271,10 @@ function setStatus(msg, cls = '') {
   const el = $('status');
   el.textContent = msg;
   el.className = 'status ' + cls;
+}
+
+function animate(el, fromVars, toVars) {
+  if (window.gsap && !matchMedia('(prefers-reduced-motion: reduce)').matches) gsap.fromTo(el, fromVars, toVars);
 }
 
 // --- BLE ---
@@ -174,6 +317,7 @@ function onDisconnected() {
   releaseWake();
   hasControl = false;
   control = null;
+  document.body.classList.remove('running', 'fast');
   $('connect').hidden = false;
   $('disconnect').hidden = true;
   $('start').disabled = true;
@@ -226,11 +370,14 @@ function machineStop() {
 async function start() {
   if (!control) return;
   schedule = buildSchedule(minutes);
+  totalSeconds = schedule.reduce((a, b) => a + b.seconds, 0);
   lastSpeedIdx = -1;
   $('cycles').textContent = '0/' + schedule.length;
-  $('speed').innerHTML = '--<small> km/h</small>';
-  $('left').textContent = fmt(minutes * 60);
+  $('speed').innerHTML = '--<small>km/h</small>';
+  $('left').textContent = fmt(totalSeconds);
   $('delta').textContent = 'Arrancando cinta...';
+  $('totalBar').style.transform = 'scaleX(0)';
+  $('dial').style.setProperty('--p', 0);
   $('start').disabled = true;
   $('stop').disabled = false;
   $('m30').disabled = true;
@@ -242,6 +389,7 @@ async function start() {
   if (!control) return stop();
 
   running = true;
+  document.body.classList.add('running');
   runStart = Date.now();
   tick();
   timer = setInterval(tick, 250);
@@ -256,31 +404,40 @@ function tick() {
   if (phase.i !== lastSpeedIdx) {
     lastSpeedIdx = phase.i;
     setSpeed(phase.speed);
+    $('dial').style.setProperty('--ring', phase.speed >= 8 ? 'var(--fast)' : 'var(--slow)');
+    $('dial').style.setProperty('--p', 0);
+    document.body.classList.toggle('fast', phase.speed >= 8);
+    animate('#speed', { scale: 1.18 }, { scale: 1, duration: 0.55, ease: 'back.out(2.2)' });
+    animate('#dial', { scale: 1.04 }, { scale: 1, duration: 0.5, ease: 'power2.out' });
   } else if (Date.now() - lastSpeedSent >= REASSERT_MS) {
     setSpeed(phase.speed);
   }
 
-  $('speed').innerHTML = phase.speed.toFixed(1) + '<small> km/h</small>';
-  $('speed').style.color = phase.speed >= 8 ? 'var(--fast)' : 'var(--slow)';
+  const blockTotal = schedule[phase.i].seconds;
+  $('dial').style.setProperty('--p', (1 - phase.remaining / blockTotal) * 100);
+
+  $('speed').innerHTML = phase.speed.toFixed(1) + '<small>km/h</small>';
   $('delta').textContent = 'Tramo ' + (phase.i + 1) + '/' + schedule.length + ' · cambia en ' + fmt(phase.remaining);
-  $('left').textContent = fmt(schedule.reduce((a, b) => a + b.seconds, 0) - elapsed);
+  $('left').textContent = fmt(totalSeconds - elapsed);
   $('cycles').textContent = (phase.i + 1) + '/' + schedule.length;
+  $('totalBar').style.transform = 'scaleX(' + Math.min(1, elapsed / totalSeconds) + ')';
 }
 
 async function finish() {
   stopTimer();
   await machineStop();
-  $('speed').innerHTML = '0.0<small> km/h</small>';
-  $('speed').style.color = '';
+  $('speed').innerHTML = '0.0<small>km/h</small>';
+  $('dial').style.setProperty('--p', 0);
   $('left').textContent = '00:00';
   $('delta').textContent = 'Entrenamiento terminado';
+  $('totalBar').style.transform = 'scaleX(1)';
 }
 
 function stop() {
   stopTimer();
   if (control) machineStop();
-  $('speed').innerHTML = '--<small> km/h</small>';
-  $('speed').style.color = '';
+  $('speed').innerHTML = '--<small>km/h</small>';
+  $('dial').style.setProperty('--p', 0);
   $('delta').textContent = 'Detenido';
 }
 
@@ -289,6 +446,7 @@ function stopTimer() {
   clearInterval(timer);
   timer = null;
   releaseWake();
+  document.body.classList.remove('running', 'fast');
   $('start').disabled = !control;
   $('stop').disabled = true;
   $('m30').disabled = false;
