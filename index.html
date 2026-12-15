@@ -197,10 +197,16 @@
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>
         Iniciar
       </button>
-      <button id="stop" class="stop" disabled>
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
-        Parar
-      </button>
+      <div class="row">
+        <button id="pause" class="stop" disabled>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19h4V5H6v14zm8-14V5h4v14h-4V5z"/></svg>
+          Pausar
+        </button>
+        <button id="reset" class="stop" disabled>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 5v14m-7-7l7-7 7 7"/></svg>
+          Reiniciar
+        </button>
+      </div>
     </div>
   </div>
 </main>
@@ -404,9 +410,20 @@ function tick() {
   if (phase.i !== lastSpeedIdx) {
     lastSpeedIdx = phase.i;
     setSpeed(phase.speed);
-    $('dial').style.setProperty('--ring', phase.speed >= 8 ? 'var(--fast)' : 'var(--slow)');
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(phase.speed >= 8 ? 660 : 440, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.5);
+    $('dial').style.setProperty('--ring', phase.speed >= 8 ? 'var(--fast)' : 'var(--slow');
     $('dial').style.setProperty('--p', 0);
-    document.body.classList.toggle('fast', phase.speed >= 8);
+    document.body.toggle('fast', phase.speed >= 8);
     animate('#speed', { scale: 1.18 }, { scale: 1, duration: 0.55, ease: 'back.out(2.2)' });
     animate('#dial', { scale: 1.04 }, { scale: 1, duration: 0.5, ease: 'power2.out' });
   } else if (Date.now() - lastSpeedSent >= REASSERT_MS) {
@@ -423,14 +440,29 @@ function tick() {
   $('totalBar').style.transform = 'scaleX(' + Math.min(1, elapsed / totalSeconds) + ')';
 }
 
-async function finish() {
+async function pause() {
+  if (!running) return;
   stopTimer();
-  await machineStop();
-  $('speed').innerHTML = '0.0<small>km/h</small>';
+  $('pause').disabled = true;
+  $('reset').disabled = false;
+  $('start').disabled = false;
+  $('delta').textContent = 'Pausado';
+  // Mostrar km totales en el dial (estimación simple: velocidad actual * tiempo transcurrido)
+  // Para mayor precisión, necesitaríamos trackear la distancia real en el tick
+  const estKm = (lastSpeedSent * (totalSeconds - (Date.now() - runStart) / 1000) / 3600);
+  $('speed').innerHTML = estKm.toFixed(2) + '<small>km totales</small>';
+}
+
+function reset() {
+  stopTimer();
+  if (control) machineStop();
+  $('speed').innerHTML = '--<small>km/h</small>';
   $('dial').style.setProperty('--p', 0);
   $('left').textContent = '00:00';
-  $('delta').textContent = 'Entrenamiento terminado';
-  $('totalBar').style.transform = 'scaleX(1)';
+  $('delta').textContent = 'Reiniciado';
+  $('start').disabled = !control;
+  $('reset').disabled = true;
+  $('pause').disabled = true;
 }
 
 function stop() {
@@ -441,19 +473,7 @@ function stop() {
   $('delta').textContent = 'Detenido';
 }
 
-function stopTimer() {
-  running = false;
-  clearInterval(timer);
-  timer = null;
-  releaseWake();
-  document.body.classList.remove('running', 'fast');
-  $('start').disabled = !control;
-  $('stop').disabled = true;
-  $('m30').disabled = false;
-  $('m60').disabled = false;
-}
-
-// --- pantalla encendida mientras corre ---
+// --- entrenamiento ---
 async function keepAwake() {
   try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { /* opcional */ }
 }
@@ -469,6 +489,8 @@ document.addEventListener('visibilitychange', () => {
 $('connect').onclick = connect;
 $('disconnect').onclick = disconnect;
 $('start').onclick = start;
+$('pause').onclick = pause;
+$('reset').onclick = reset;
 $('stop').onclick = stop;
 $('m30').onclick = () => selectMinutes(30);
 $('m60').onclick = () => selectMinutes(60);
