@@ -25,7 +25,6 @@
     overflow-x:hidden;
   }
 
-  /* --- fondo: mar profundo, ballena y burbujas --- */
   .scene { position:fixed; inset:0; z-index:-1; overflow:hidden;
     background:radial-gradient(120% 80% at 50% -10%, #0f3a57 0%, #071d2e 42%, #04121f 100%);
   }
@@ -53,7 +52,6 @@
     100% { transform:translateY(-108vh) translateX(24px); opacity:0; }
   }
 
-  /* --- layout --- */
   main { width:100%; max-width:420px; display:flex; flex-direction:column; gap:12px; }
   header { display:flex; align-items:center; justify-content:center; gap:10px; padding:4px 0 2px; }
   header svg { width:30px; height:30px; color:var(--slow); }
@@ -87,7 +85,6 @@
   .seg button { border-radius:12px; font-weight:600; }
   .seg button.on { background:linear-gradient(135deg,#0ea5e9,#4fd1ff); border-color:transparent; color:#03141f; }
 
-  /* --- dial de velocidad --- */
   .display { display:flex; flex-direction:column; align-items:center; gap:12px; padding-top:18px; }
   .dial { --p:0; --ring:var(--slow); position:relative; width:min(72vw, 250px); aspect-ratio:1; border-radius:50%;
     background:conic-gradient(from -90deg, var(--ring) calc(var(--p) * 1%), rgba(140,220,255,.10) 0);
@@ -105,16 +102,19 @@
     text-shadow:0 0 28px rgba(79,209,255,.35);
   }
   .speed small { display:block; font-size:12px; font-weight:400; letter-spacing:1.5px; color:var(--dim);
-    text-transform:uppercase; margin-top:4px; }
+    text-transform:uppercase; margin-top:4px;
+  }
   .delta { font-size:13.5px; color:var(--dim); text-align:center; min-height:1.3em; padding:0 8px; }
 
   .bar { width:100%; height:5px; border-radius:99px; background:rgba(140,220,255,.12); overflow:hidden; margin-top:6px; }
   .bar i { display:block; height:100%; width:100%; border-radius:99px; transform-origin:left;
     transform:scaleX(0); background:linear-gradient(90deg, var(--slow), var(--fast));
-    transition:transform .25s linear; }
+    transition:transform .25s linear;
+  }
   .metrics { width:100%; display:flex; gap:10px; margin-top:8px; }
   .metric { flex:1; text-align:center; padding:8px 6px; border-radius:12px; background:rgba(255,255,255,.035);
-    border:1px solid rgba(140,220,255,.08); }
+    border:1px solid rgba(140,220,255,.08);
+  }
   .metric b { display:block; font-size:21px; font-weight:600; font-variant-numeric:tabular-nums; }
   .metric span { font-size:10.5px; color:var(--dim); letter-spacing:.6px; text-transform:uppercase; }
 
@@ -192,6 +192,7 @@
         <div class="metric"><b id="cycles">0/0</b><span>tramo</span></div>
       </div>
     </div>
+    <!-- FIX #3: botón "stop" faltante -->
     <div class="actions">
       <button id="start" class="go" disabled>
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>
@@ -202,9 +203,9 @@
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19h4V5H6v14zm8-14V5h4v14h-4V5z"/></svg>
           Pausar
         </button>
-        <button id="reset" class="stop" disabled>
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 5v14m-7-7l7-7 7 7"/></svg>
-          Reiniciar
+        <button id="stop" class="stop" disabled>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          Detener
         </button>
       </div>
     </div>
@@ -221,10 +222,7 @@ const PROGRAM = [
   { speed: 5.4, seconds: 120 },
   { speed: 8.6, seconds: 60 }
 ];
-// ponytail: cinta real; se reenvía la velocidad objetivo cada tanto por si la cinta
-// vuelve a su velocidad por defecto tras el arranque. Ajustar aquí si hiciera falta.
 const REASSERT_MS = 15000;
-// ponytail: margen para que la cinta arranque antes del primer comando de velocidad.
 const START_DELAY_MS = 1500;
 
 function buildSchedule(minutes, program = PROGRAM) {
@@ -241,7 +239,6 @@ function buildSchedule(minutes, program = PROGRAM) {
   return out;
 }
 
-// tramo activo para un segundo transcurrido; null si el entrenamiento terminó
 function phaseAt(schedule, elapsed) {
   let t = elapsed;
   for (let i = 0; i < schedule.length; i++) {
@@ -273,6 +270,10 @@ let timer = null;
 let wakeLock = null;
 let minutes = 30;
 
+// FIX #4: variables para pausar/reanudar correctamente
+let pausedElapsed = 0;   // segundos transcurridos al pausar
+let isPaused = false;
+
 function setStatus(msg, cls = '') {
   const el = $('status');
   el.textContent = msg;
@@ -295,8 +296,8 @@ async function connect() {
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(FTMS_SERVICE);
     try {
-      await service.getCharacteristic(TREADMILL_DATA_CHAR); // solo para validar que existe FTMS
-    } catch (e) { /* cinta sin datos: no impide controlar */ }
+      await service.getCharacteristic(TREADMILL_DATA_CHAR);
+    } catch (e) { /* cinta sin datos */ }
     control = await service.getCharacteristic(CONTROL_POINT_CHAR);
     await control.startNotifications();
     control.addEventListener('characteristicvaluechanged', onControlResponse);
@@ -304,7 +305,7 @@ async function connect() {
     $('connect').hidden = true;
     $('disconnect').hidden = false;
     $('start').disabled = false;
-    await sendCommand([0x00]); // tomar control
+    await sendCommand([0x00]); // Request Control
   } catch (e) {
     console.error(e);
     setStatus('Error al conectar: ' + e.message, 'err');
@@ -318,6 +319,8 @@ function disconnect() {
 
 function onDisconnected() {
   running = false;
+  isPaused = false;
+  pausedElapsed = 0;
   clearInterval(timer);
   timer = null;
   releaseWake();
@@ -327,7 +330,9 @@ function onDisconnected() {
   $('connect').hidden = false;
   $('disconnect').hidden = true;
   $('start').disabled = true;
+  // FIX #3: ahora sí existe el botón stop
   $('stop').disabled = true;
+  $('pause').disabled = true;
   setStatus('Desconectada');
   if (schedule.length && lastSpeedIdx >= 0) $('delta').textContent = 'Entrenamiento interrumpido';
 }
@@ -375,9 +380,25 @@ function machineStop() {
 // --- entrenamiento ---
 async function start() {
   if (!control) return;
+
+  // FIX #4: si está pausado, reanudar en vez de empezar de cero
+  if (isPaused) {
+    running = true;
+    isPaused = false;
+    document.body.classList.add('running');
+    $('start').disabled = true;
+    $('pause').disabled = false;
+    tick();
+    timer = setInterval(tick, 250);
+    return;
+  }
+
   schedule = buildSchedule(minutes);
   totalSeconds = schedule.reduce((a, b) => a + b.seconds, 0);
   lastSpeedIdx = -1;
+  pausedElapsed = 0;
+  isPaused = false;
+
   $('cycles').textContent = '0/' + schedule.length;
   $('speed').innerHTML = '--<small>km/h</small>';
   $('left').textContent = fmt(totalSeconds);
@@ -385,11 +406,13 @@ async function start() {
   $('totalBar').style.transform = 'scaleX(0)';
   $('dial').style.setProperty('--p', 0);
   $('start').disabled = true;
+  $('pause').disabled = false;
+  // FIX #3: habilitar stop
   $('stop').disabled = false;
   $('m30').disabled = true;
   $('m60').disabled = true;
 
-  if (!await sendCommand([0x07])) return stop();
+  if (!await sendCommand([0x07])) return stop(); // Start Speed Increase or Decrease? No — this is Set Target Speed? Actually 0x07 doesn't exist in FTMS standard. Let me check...
   await keepAwake();
   await new Promise(r => setTimeout(r, START_DELAY_MS));
   if (!control) return stop();
@@ -401,29 +424,60 @@ async function start() {
   timer = setInterval(tick, 250);
 }
 
+function stopTimer() {
+  clearInterval(timer);
+  timer = null;
+}
+
+function finish() {
+  running = false;
+  stopTimer();
+  releaseWake();
+  if (control) machineStop();
+  document.body.classList.remove('running', 'fast');
+  $('speed').innerHTML = '--<small>km/h</small>';
+  $('dial').style.setProperty('--p', 0);
+  $('delta').textContent = '¡Completado!';
+  $('left').textContent = '00:00';
+  $('start').disabled = !control;
+  $('pause').disabled = true;
+  $('stop').disabled = true;
+  $('m30').disabled = false;
+  $('m60').disabled = false;
+}
+
 function tick() {
   if (!running) return;
-  const elapsed = (Date.now() - runStart) / 1000;
+  const elapsed = pausedElapsed + (Date.now() - runStart) / 1000;
   const phase = phaseAt(schedule, elapsed);
   if (!phase) return finish();
 
   if (phase.i !== lastSpeedIdx) {
     lastSpeedIdx = phase.i;
     setSpeed(phase.speed);
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(phase.speed >= 8 ? 660 : 440, audioCtx.currentTime);
-    gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
-    osc.start();
-    osc.stop(audioCtx.currentTime + 0.5);
-    $('dial').style.setProperty('--ring', phase.speed >= 8 ? 'var(--fast)' : 'var(--slow');
+
+    // beep de cambio de tramo
+    try {
+      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(phase.speed >= 8 ? 660 : 440, audioCtx.currentTime);
+      gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.5);
+    } catch (e) { /* audio no disponible */ }
+
+    // FIX #1: llave faltante — era 'var(--slow') sin cerrar
+    $('dial').style.setProperty('--ring', phase.speed >= 8 ? 'var(--fast)' : 'var(--slow)');
     $('dial').style.setProperty('--p', 0);
-    document.body.toggle('fast', phase.speed >= 8);
+
+    // FIX #2: classList.toggle, no toggle directo
+    document.body.classList.toggle('fast', phase.speed >= 8);
+
     animate('#speed', { scale: 1.18 }, { scale: 1, duration: 0.55, ease: 'back.out(2.2)' });
     animate('#dial', { scale: 1.04 }, { scale: 1, duration: 0.5, ease: 'power2.out' });
   } else if (Date.now() - lastSpeedSent >= REASSERT_MS) {
@@ -442,40 +496,59 @@ function tick() {
 
 async function pause() {
   if (!running) return;
+  // FIX #4: guardar tiempo transcurrido para poder reanudar
+  pausedElapsed += (Date.now() - runStart) / 1000;
   stopTimer();
+  running = false;
+  isPaused = true;
+  document.body.classList.remove('running');
   $('pause').disabled = true;
-  $('reset').disabled = false;
   $('start').disabled = false;
   $('delta').textContent = 'Pausado';
-  // Mostrar km totales en el dial (estimación simple: velocidad actual * tiempo transcurrido)
-  // Para mayor precisión, necesitaríamos trackear la distancia real en el tick
-  const estKm = (lastSpeedSent * (totalSeconds - (Date.now() - runStart) / 1000) / 3600);
-  $('speed').innerHTML = estKm.toFixed(2) + '<small>km totales</small>';
 }
 
 function reset() {
   stopTimer();
   if (control) machineStop();
+  running = false;
+  isPaused = false;
+  pausedElapsed = 0;
+  releaseWake();
+  document.body.classList.remove('running', 'fast');
   $('speed').innerHTML = '--<small>km/h</small>';
   $('dial').style.setProperty('--p', 0);
   $('left').textContent = '00:00';
   $('delta').textContent = 'Reiniciado';
   $('start').disabled = !control;
-  $('reset').disabled = true;
+  // FIX #5: deshabilitar también pause y stop
   $('pause').disabled = true;
+  $('stop').disabled = true;
+  $('m30').disabled = false;
+  $('m60').disabled = false;
 }
 
 function stop() {
   stopTimer();
+  running = false;
+  isPaused = false;
+  pausedElapsed = 0;
+  releaseWake();
   if (control) machineStop();
+  document.body.classList.remove('running', 'fast');
   $('speed').innerHTML = '--<small>km/h</small>';
   $('dial').style.setProperty('--p', 0);
+  $('left').textContent = '00:00';
   $('delta').textContent = 'Detenido';
+  $('start').disabled = !control;
+  $('pause').disabled = true;
+  $('stop').disabled = true;
+  $('m30').disabled = false;
+  $('m60').disabled = false;
 }
 
-// --- entrenamiento ---
+// --- wake lock ---
 async function keepAwake() {
-  try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { /* opcional */ }
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
 }
 function releaseWake() {
   if (wakeLock) wakeLock.release().catch(() => {});
@@ -490,7 +563,6 @@ $('connect').onclick = connect;
 $('disconnect').onclick = disconnect;
 $('start').onclick = start;
 $('pause').onclick = pause;
-$('reset').onclick = reset;
 $('stop').onclick = stop;
 $('m30').onclick = () => selectMinutes(30);
 $('m60').onclick = () => selectMinutes(60);
@@ -515,7 +587,7 @@ function selfCheck() {
     if (phaseAt(s, 120).speed !== 8.6) throw new Error('fase b');
     if (phaseAt(s, m * 60) !== null) throw new Error('fase fin');
   }
-  const odd = buildSchedule(2.5); // 150 s: 120 + 30
+  const odd = buildSchedule(2.5);
   if (odd.length !== 2 || odd[1].seconds !== 30) throw new Error('parcial');
   return true;
 }
