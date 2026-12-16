@@ -17,7 +17,7 @@ Entrenamiento por intervalos para cinta de correr por BLE (FTMS), sin build:
 
 Abrir https://dwerbam.github.io/cachaloterunner/ en Chrome de Android (Web Bluetooth requiere HTTPS), pulsar **Conectar cinta**, elegir duración e **Iniciar**.
 
-Ajustes rápidos en `index.html`: `PROGRAM` (velocidades y duraciones), `START_DELAY_MS` y `REASSERT_MS`.
+Ajustes en la app (engranaje): tema visual, sonido y entrenamiento (presets Suave/Actual/Fuerte o velocidad y duración de cada bloque). Valores por defecto en `index.html`: `PROGRAM`/`PRESETS`, `START_DELAY_MS` y `REASSERT_MS`.
 
 Al desplegar cambios en los archivos del shell, subir `CACHE` en `sw.js`.
 

@@ -170,6 +170,7 @@
   dialog.settings { width:min(92vw, 380px); padding:0; border:0; background:transparent; color:var(--txt); }
   dialog.settings::backdrop { background:rgba(2,6,14,.72); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); }
   .settings-card { display:flex; flex-direction:column; gap:10px; padding:16px; border-radius:18px;
+    max-height:88vh; overflow:auto;
     background:var(--card); border:1px solid var(--line);
     box-shadow:0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.05);
     backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); }
@@ -177,7 +178,18 @@
   .settings-label { margin:6px 0 0; font-size:10.5px; letter-spacing:1.4px; text-transform:uppercase; color:var(--dim); }
   .settings-seg { flex-wrap:wrap; }
   .settings-seg button { flex:1 1 44%; font-size:12px; }
+  .settings-seg.tri button { flex:1 1 28%; }
   .settings-card > button[type="submit"] { margin-top:8px; min-height:48px; }
+
+  /* editor de entrenamiento */
+  .train-edit { display:flex; flex-direction:column; gap:8px; margin-top:2px; }
+  .train-edit label { display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--dim); }
+  .train-edit input { width:58px; min-width:0; min-height:36px; padding:4px 6px; border-radius:10px;
+    border:1px solid var(--line); background:rgba(255,255,255,.06); color:var(--txt); font:inherit;
+    text-align:center; font-variant-numeric:tabular-nums; }
+  .train-edit input:focus-visible { outline:2px solid var(--slow); outline-offset:1px; }
+  .train-edit .unit { font-size:10px; letter-spacing:.4px; white-space:nowrap; }
+  .program-err { margin:0; font-size:11px; line-height:1.4; color:#ff9b9b; }
 
   /* ================= TEMA ARCADE (CRT) ================= */
   html[data-theme="arcade"] {
@@ -316,6 +328,17 @@
   html[data-theme="rpg"] #levelUp { color:#fff; text-shadow:3px 3px 0 #000, 0 0 26px rgba(255,211,92,.9); }
   html[data-theme="rpg"] .settings-card { border-radius:4px; border-color:#e8eeff;
     box-shadow:0 0 0 2px #0a1024, inset 0 0 0 2px #0a1024; }
+
+  /* editor de entrenamiento en temas retro */
+  html[data-theme="arcade"] .train-edit input { border-radius:0; border:2px solid var(--line);
+    background:#130727; font-family:var(--ui); font-size:9px; }
+  html[data-theme="gameboy"] .train-edit label { color:#0f380f; }
+  html[data-theme="gameboy"] .train-edit input { border-radius:0; border:2px solid var(--txt);
+    background:#9bbc0f; color:var(--txt); font-size:10px; }
+  html[data-theme="rpg"] .train-edit input { border-radius:3px; background:#1f2c4e;
+    font-family:var(--num); font-size:18px; }
+  html[data-theme="arcade"] .program-err, html[data-theme="gameboy"] .program-err { font-size:8px; line-height:1.7; }
+  html[data-theme="gameboy"] .program-err { color:#7a0f0f; }
 </style>
 </head>
 <body>
@@ -423,6 +446,28 @@
       <button type="button" data-value="off">Silencio</button>
     </div>
 
+    <p class="settings-label">Entrenamiento</p>
+    <div class="seg settings-seg tri" id="presetSeg">
+      <button type="button" data-value="suave">Suave</button>
+      <button type="button" data-value="actual">Actual</button>
+      <button type="button" data-value="fuerte">Fuerte</button>
+    </div>
+    <div class="train-edit">
+      <label>Lento
+        <input id="slowSpeed" type="number" min="1" max="25" step="0.1" inputmode="decimal" aria-label="Velocidad del bloque lento (km/h)">
+        <span class="unit">km/h ×</span>
+        <input id="slowMin" type="number" min="0.5" max="60" step="0.5" inputmode="decimal" aria-label="Duración del bloque lento (min)">
+        <span class="unit">min</span>
+      </label>
+      <label>Rápido
+        <input id="fastSpeed" type="number" min="1" max="25" step="0.1" inputmode="decimal" aria-label="Velocidad del bloque rápido (km/h)">
+        <span class="unit">km/h ×</span>
+        <input id="fastMin" type="number" min="0.5" max="60" step="0.5" inputmode="decimal" aria-label="Duración del bloque rápido (min)">
+        <span class="unit">min</span>
+      </label>
+    </div>
+    <p class="program-err" id="programErr" hidden>Velocidad entre 1 y 25 km/h y duración entre 0,5 y 60 min.</p>
+
     <button type="submit" value="close" class="go">Cerrar</button>
   </form>
 </dialog>
@@ -437,6 +482,11 @@ const PROGRAM = [
   { speed: 5.4, seconds: 120 },
   { speed: 8.6, seconds: 60 }
 ];
+const PRESETS = {
+  suave:  { name: 'Suave',  program: [{ speed: 4.5, seconds: 120 }, { speed: 7.0, seconds: 60 }] },
+  actual: { name: 'Actual', program: PROGRAM },
+  fuerte: { name: 'Fuerte', program: [{ speed: 6.0, seconds: 120 }, { speed: 10.0, seconds: 60 }] },
+};
 const REASSERT_MS = 15000;
 const START_DELAY_MS = 1500;
 const LEVEL_EVERY = 4; // tramos completados por nivel
@@ -518,9 +568,11 @@ let audioCtx = null;
 let level = 1;          // nivel actual (sube cada LEVEL_EVERY tramos)
 let levelTimer = null;  // oculta el aviso de nivel
 
-// preferencias: solo tema y sonido (no hay datos de entrenamiento)
+// preferencias (tema, sonido, programa de entrenamiento); no hay datos de sesión
 let theme = 'classic';
 let sound = 'auto';
+let program = PROGRAM.map(b => ({ ...b })); // bloques editables (lento/rápido)
+let preset = 'actual';
 
 function setStatus(msg, cls = '') {
   const el = $('status');
@@ -642,6 +694,11 @@ function loadPrefs() {
     if (THEMES[t]) theme = t;
     const s = localStorage.getItem('cr.sound');
     if (s === 'auto' || s === 'chiptune' || s === 'off') sound = s;
+    const raw = localStorage.getItem('cr.program');
+    const p = raw ? JSON.parse(raw) : null;
+    if (validProgram(p)) program = cloneProgram(p);
+    const pr = localStorage.getItem('cr.preset');
+    if (pr === 'custom' || PRESETS[pr]) preset = pr;
   } catch (e) { /* sin localStorage: valores por defecto */ }
 }
 
@@ -693,6 +750,70 @@ function hideLevel() {
   if (!el) return;
   el.classList.remove('show');
   el.textContent = '';
+}
+
+// --- programa de entrenamiento (editor de ajustes) ---
+// Dos bloques: lento y rápido. Los valores se validan antes de guardarse.
+function validProgram(p) {
+  return Array.isArray(p) && p.length === 2 && p.every(b =>
+    b && isFinite(+b.speed) && +b.speed >= 1 && +b.speed <= 25 &&
+    isFinite(+b.seconds) && +b.seconds >= 10 && +b.seconds <= 3600);
+}
+
+function cloneProgram(p) {
+  return p.map(b => ({ speed: +b.speed, seconds: Math.round(+b.seconds) }));
+}
+
+function fmtMinutes(seconds) {
+  const m = seconds / 60;
+  return (Number.isInteger(m) ? String(m) : m.toFixed(1).replace('.', ',')) + ' min';
+}
+
+function updateProgramSummary() {
+  const el = $('phase');
+  if (!el) return;
+  el.textContent = program
+    .map(b => b.speed.toFixed(1) + ' km/h · ' + fmtMinutes(b.seconds))
+    .join('  →  ') + '  ·  repetir';
+}
+
+function fillProgramInputs() {
+  const blocks = [program[0] || PROGRAM[0], program[1] || PROGRAM[1]];
+  [['slowSpeed', 'slowMin'], ['fastSpeed', 'fastMin']].forEach(([speedId, minId], i) => {
+    $(speedId).value = blocks[i].speed.toFixed(1);
+    $(minId).value = String(blocks[i].seconds / 60);
+  });
+}
+
+function readProgramInputs() {
+  return [
+    { speed: parseFloat($('slowSpeed').value), seconds: Math.round(parseFloat($('slowMin').value) * 60) },
+    { speed: parseFloat($('fastSpeed').value), seconds: Math.round(parseFloat($('fastMin').value) * 60) },
+  ];
+}
+
+function applyProgram(p, presetName = 'custom') {
+  if (!validProgram(p)) return false;
+  program = cloneProgram(p);
+  preset = PRESETS[presetName] ? presetName : 'custom';
+  savePref('cr.program', JSON.stringify(program));
+  savePref('cr.preset', preset);
+  markSeg('presetSeg', preset);
+  fillProgramInputs();
+  updateProgramSummary();
+  return true;
+}
+
+function applyPreset(name) {
+  const p = PRESETS[name];
+  if (!p) return;
+  applyProgram(p.program, name);
+}
+
+function syncProgramUI() {
+  fillProgramInputs();
+  updateProgramSummary();
+  markSeg('presetSeg', preset);
 }
 
 // --- BLE ---
@@ -906,7 +1027,7 @@ async function start() {
     return;
   }
 
-  schedule = buildSchedule(minutes);
+  schedule = buildSchedule(minutes, program);
   totalSeconds = schedule.reduce((a, b) => a + b.seconds, 0);
   lastSpeedIdx = -1;
   pausedElapsed = 0;
@@ -1112,10 +1233,11 @@ $('stop').onclick = () => stopSession('Reiniciado');
 $('m30').onclick = () => selectMinutes(30);
 $('m60').onclick = () => selectMinutes(60);
 
-// --- ajustes: tema visual y pack de sonido ---
+// --- ajustes: tema visual, sonido y programa ---
 loadPrefs();
 applyTheme(theme);
 applySound(sound, false);
+syncProgramUI();
 
 $('settingsBtn').onclick = () => {
   const d = $('settings');
@@ -1128,6 +1250,18 @@ if (themeSeg && themeSeg.querySelectorAll) {
 const soundSeg = $('soundSeg');
 if (soundSeg && soundSeg.querySelectorAll) {
   for (const b of soundSeg.querySelectorAll('button')) b.onclick = () => applySound(b.dataset.value);
+}
+const presetSeg = $('presetSeg');
+if (presetSeg && presetSeg.querySelectorAll) {
+  for (const b of presetSeg.querySelectorAll('button')) b.onclick = () => applyPreset(b.dataset.value);
+}
+for (const id of ['slowSpeed', 'slowMin', 'fastSpeed', 'fastMin']) {
+  const el = $(id);
+  if (el) el.onchange = () => {
+    const ok = applyProgram(readProgramInputs());
+    const err = $('programErr');
+    if (err) err.hidden = ok;
+  };
 }
 
 function selectMinutes(m) {
@@ -1192,6 +1326,10 @@ function selfCheck() {
     }
   }
   if (!THEMES.classic || !THEMES.arcade || !THEMES.gameboy || !THEMES.rpg) throw new Error('temas');
+  for (const name of Object.keys(PRESETS)) {
+    if (!validProgram(PRESETS[name].program)) throw new Error('preset ' + name);
+  }
+  if (!validProgram(program)) throw new Error('programa activo');
   return true;
 }
 selfCheck();

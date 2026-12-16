@@ -120,6 +120,33 @@ vm.runInContext('applySound("auto", false); applyTheme("classic"); play("finish"
 ok(tones.length === 5, 'fanfarria final del tema clásico: ' + tones.length);
 vm.runInContext('applyTheme("classic"); applySound("auto", false)', ctx);
 
+// ---- programa y presets ----
+ok(vm.runInContext('program[0].speed + "/" + program[1].seconds', ctx) === '5.4/60', 'programa por defecto');
+ok(els.phase.textContent.includes('5.4 km/h · 2 min'), 'resumen del programa: ' + els.phase.textContent);
+
+vm.runInContext('applyPreset("suave")', ctx);
+ok(vm.runInContext('program[0].speed + "/" + program[1].speed', ctx) === '4.5/7', 'preset suave');
+ok(vm.runInContext('preset', ctx) === 'suave' && store['cr.preset'] === 'suave', 'preset persistido');
+ok(JSON.parse(store['cr.program'])[0].speed === 4.5, 'programa persistido');
+ok(els.phase.textContent.includes('4.5 km/h'), 'resumen tras preset: ' + els.phase.textContent);
+
+const sched = vm.runInContext('buildSchedule(30, program)', ctx);
+ok(sched[0].speed === 4.5 && sched[1].speed === 7, 'calendario con el programa activo');
+
+const beforeProgram = store['cr.program'];
+ok(vm.runInContext('applyProgram([{speed:0,seconds:60},{speed:8,seconds:60}])', ctx) === false,
+  'programa inválido rechazado');
+ok(store['cr.program'] === beforeProgram, 'no se persiste un programa inválido');
+
+document.getElementById('slowSpeed').value = '5.0';
+document.getElementById('slowMin').value = '2.5';
+document.getElementById('fastSpeed').value = '8.0';
+document.getElementById('fastMin').value = '1';
+ok(vm.runInContext('applyProgram(readProgramInputs())', ctx) === true, 'programa desde los inputs');
+ok(vm.runInContext('program[0].seconds', ctx) === 150, 'minutos a segundos: ' + vm.runInContext('program[0].seconds', ctx));
+ok(vm.runInContext('preset', ctx) === 'custom', 'edición manual = personalizado');
+vm.runInContext('applyPreset("actual")', ctx);
+
 // Paquete Treadmill Data (0x2ACD) con Flags + campos opcionales + distancia uint24
 function packet(metres, { speed = true, avg = false } = {}) {
   const flags = (speed ? 0 : 1) | (avg ? 2 : 0) | 4;

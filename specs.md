@@ -25,13 +25,16 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 - Cuatro temas visuales (océano, arcade, Game Boy, RPG) y tres modos de sonido
   (tema, chiptune, silencio) con selector en un engranaje; la preferencia se
   guarda en localStorage.
+- Editor del entrenamiento: dos bloques (lento/rápido) con presets Suave, Actual
+  y Fuerte, validación y resumen en la cabecera (ver §6-ter).
 - PWA instalable en Android (manifest + service worker).
 
 **Fuera:**
 - Persistencia de datos de entrenamiento (sin backend, sin analytics, sin
-  historial). En localStorage solo se guardan las preferencias `cr.theme` y
-  `cr.sound`.
-- Personalización del programa desde la UI (se edita `PROGRAM` en el código).
+  historial). En localStorage solo se guardan preferencias: `cr.theme`,
+  `cr.sound`, `cr.program` y `cr.preset`.
+- Programas con más de dos bloques desde la UI (el código soporta listas, la UI
+  edita lento/rápido).
 - Soporte de inclinación, resistencia, frecuencia cardíaca, unidades millas.
 
 ## 3. Requerimientos funcionales
@@ -40,7 +43,7 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 |----|-----------|
 | RF-1 | Seleccionar duración total: 30 min (10 ciclos) o 60 min (20 ciclos). |
 | RF-2 | Conexión BLE: diálogo de selección filtrado por servicio `0x1826`, conexión GATT, suscripción a notificaciones del Control Point **y de Treadmill Data (si la cinta la expone)**, y petición de control (`Request Control`). |
-| RF-3 | Programa por defecto: 5.4 km/h × 2 min alternado con 8.6 km/h × 1 min, repitiendo hasta agotar el tiempo. El último bloque se recorta para completar exactamente la duración. |
+| RF-3 | Programa por defecto: 5.4 km/h × 2 min alternado con 8.6 km/h × 1 min, repitiendo hasta agotar el tiempo. El último bloque se recorta para completar exactamente la duración. Los valores son editables con presets o a mano (§6-ter). |
 | RF-4 | Envío de velocidad objetivo en cada cambio de tramo y reenvío periódico cada `REASSERT_MS` (15 s) por si la cinta pierde el objetivo. |
 | RF-5 | Retraso inicial `START_DELAY_MS` (1.5 s): tras enviar Start, la cinta arranca antes de que comience el cronómetro del tramo 1. Durante ese lapso el estado es "Arrancando" y **Detener cancela** el arranque. |
 | RF-6 | Pantalla: velocidad objetivo en km/h, tiempo restante del tramo ("cambia en MM:SS"), tiempo restante total, contador de tramo (n/N), puntos, anillo de progreso del tramo actual y barra de progreso total. |
@@ -53,7 +56,7 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 | RF-12 | **PWA instalable en Android:** `manifest.webmanifest` + service worker; al abrir en Chrome Android aparece la opción "Instalar app" y se ejecuta en ventana standalone con tema propio. Ver §8-bis. |
 | RF-13 | Wake lock de pantalla mientras hay sesión activa (corriendo **o en pausa**); se re-solicita si la pestaña vuelve a ser visible. Se libera al terminar, resetear o desconectar. |
 | RF-14 | Desconexión inesperada: reset de estado (incluidas las distancias), mensaje "Entrenamiento interrumpido", botones deshabilitados hasta reconectar. |
-| RF-15 | Auto-verificación (`selfCheck`) al cargar: valida la construcción del calendario (30/60 min, bloques, bordes de fase, duración parcial 2.5 min), el cálculo de distancia, el parseo de Treadmill Data y la estructura de los packs de sonido y temas. Lanza error si falla. |
+| RF-15 | Auto-verificación (`selfCheck`) al cargar: valida la construcción del calendario (30/60 min, bloques, bordes de fase, duración parcial 2.5 min), el cálculo de distancia, el parseo de Treadmill Data, la estructura de los packs de sonido/temas y los presets del programa. Lanza error si falla. |
 | RF-16 | **Orden de comandos:** antes de cualquier procedimiento se asegura el control. Si `hasControl` es falso se escribe `Request Control` y se espera su respuesta hasta 1.2 s; si la cinta no contesta se sigue adelante (muchas conceden el control sin notificar). Cualquier respuesta con `result ≠ 0x01` marca `hasControl = false` para reintentar en el siguiente comando. |
 | RF-17 | **Temas y ajustes:** un engranaje en la cabecera abre un diálogo con "Aspecto" (Océano, Arcade, Game Boy, RPG) y "Sonido" (Tema, Chiptune, Silencio). El cambio es inmediato y se conserva entre visitas (`localStorage`), aplicándose antes del primer pintado. Ver §6-bis. |
 | RF-18 | **Gamificación:** puntos = 100 × tramos completados + 10 × minutos completados; nivel = ⌊tramo actual / `LEVEL_EVERY`⌋ + 1. Al subir de nivel se muestra un aviso "NIVEL n" y suena el evento `level`; al completar la sesión, "¡META! · N puntos" y `finish`. |
@@ -142,6 +145,8 @@ Variables principales:
 - `level` — nivel actual (1 al iniciar; sube cada `LEVEL_EVERY` tramos).
 - `theme`, `sound` — preferencias de aspecto y sonido (`classic|arcade|gameboy|rpg`
   y `auto|chiptune|off`).
+- `program`, `preset` — bloques lento/rápido activos y preset elegido
+  (`suave|actual|fuerte|custom`).
 - `audioCtx`, `wakeLock`.
 
 La distancia estimada no tiene variable propia: se calcula con
@@ -262,11 +267,33 @@ Cada tema define su propio pack de sonido (`SOUND_PACKS`), programado con notas
   `¡META! · N puntos` durante 2.6 s y suena `finish`.
 - Los avisos son `pointer-events:none`: nunca bloquean los botones.
 
+## 6-ter. Editor de entrenamiento
+
+En el diálogo de ajustes, sección **Entrenamiento**:
+
+| Preset | Bloque lento | Bloque rápido |
+|--------|--------------|---------------|
+| Suave | 4.5 km/h × 2 min | 7.0 km/h × 1 min |
+| Actual (por defecto) | 5.4 km/h × 2 min | 8.6 km/h × 1 min |
+| Fuerte | 6.0 km/h × 2 min | 10.0 km/h × 1 min |
+
+- Debajo de los presets hay dos filas de edición (Lento / Rápido) con velocidad y
+  duración en minutos; los minutos se convierten a segundos al guardar.
+- **Validación:** exactamente dos bloques, velocidad entre 1 y 25 km/h y duración
+  entre 0,5 y 60 min por bloque. Si algún valor no es válido se muestra un
+  mensaje, no se persiste y el programa activo no cambia.
+- Editar a mano desmarca el preset y lo deja como **personalizado**.
+- El cambio se aplica a la **siguiente** sesión (Iniciar); no altera una sesión en
+  curso.
+- La cabecera (`#phase`) muestra el resumen `v km/h · m min → ... · repetir`.
+- Persistencia: `cr.program` (JSON de los dos bloques) y `cr.preset`.
+
 ## 7. Ajustes configurables
 
 | Constante | Valor | Efecto |
 |-----------|-------|--------|
-| `PROGRAM` | `[{5.4, 120}, {8.6, 60}]` | Velocidades y duraciones del intervalo. |
+| `PROGRAM` | `[{5.4, 120}, {8.6, 60}]` | Velocidades y duraciones del preset Actual. |
+| `PRESETS` | Suave / Actual / Fuerte | Atajos del editor de entrenamiento (§6-ter). |
 | `START_DELAY_MS` | 1500 | Espera entre Start y el inicio del cronómetro. |
 | `REASSERT_MS` | 15000 | Reenvío de velocidad objetivo. |
 | `LEVEL_EVERY` | 4 | Tramos completados por nivel (gamificación). |
@@ -329,7 +356,9 @@ Cada tema define su propio pack de sonido (`SOUND_PACKS`), programado con notas
   enviar la velocidad), la aplicación y persistencia de tema y
   sonido, los packs de notas (nivel arcade = 6 notas cuadradas, silencio = 0,
   chiptune usa el pack arcade) y la puntuación/niveles (nivel 2 al tramo 5).
-  También comprueba que el tema guardado se lee antes de `<main>`.
+  También cubre el editor de programa (presets, rechazo de valores inválidos,
+  minutos→segundos, resumen en cabecera y calendario resultante) y comprueba que
+  el tema guardado se lee antes de `<main>`.
 - Pruebas manuales pendientes: conexión con cinta real, aceptación/rechazo de
   comandos, comportamiento tras desconexión, reanudación tras pausa (km correctos),
   instalación PWA en Chrome Android y revisión visual de los cuatro temas en móvil.
@@ -368,3 +397,6 @@ Cada tema define su propio pack de sonido (`SOUND_PACKS`), programado con notas
 10. **Fuentes pixel en CDN:** si Google Fonts no carga (offline o bloqueo), los
     temas retro caen a la monoespaciada del sistema y pierden parte de la
     estética; el layout y los colores se mantienen.
+11. **El programa admite hasta 25 km/h:** la validación solo comprueba rangos, no
+    la capacidad de la cinta ni la del usuario. Valores extremos pueden ser
+    peligrosos; la responsabilidad es de quien los configura.
