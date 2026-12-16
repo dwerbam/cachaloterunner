@@ -13,10 +13,12 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 <script>
-  // aplica el tema guardado antes del primer pintado (evita el parpadeo)
+  // aplica el tema y el tamaño de texto guardados antes del primer pintado
   try {
     const t = localStorage.getItem('cr.theme');
     if (t && t !== 'classic') document.documentElement.dataset.theme = t;
+    const tx = localStorage.getItem('cr.text');
+    if (tx === 'grande') document.documentElement.dataset.text = tx;
   } catch (e) {}
 </script>
 <style>
@@ -250,7 +252,7 @@
   html[data-theme="arcade"] .speed small { font-size:7px; letter-spacing:2px; }
   html[data-theme="arcade"] .delta { font-size:8px; line-height:1.9; }
   html[data-theme="arcade"] .metric b, html[data-theme="arcade"] .dists b { font-family:var(--num); font-size:26px; }
-  html[data-theme="arcade"] .metric span, html[data-theme="arcade"] .dists > div { font-size:6.5px; line-height:1.9; letter-spacing:.5px; }
+  html[data-theme="arcade"] .metric span, html[data-theme="arcade"] .dists > div { font-size:7px; line-height:1.9; letter-spacing:.5px; }
   html[data-theme="arcade"] .status { font-size:8px; line-height:1.9; }
   html[data-theme="arcade"] .bar { height:9px; border-radius:0; border:1px solid var(--line); background:#120726; }
   html[data-theme="arcade"] .bar i { border-radius:0; background:repeating-linear-gradient(90deg, var(--slow) 0 7px, transparent 7px 9px); }
@@ -285,12 +287,12 @@
   html[data-theme="gameboy"] .dial::before { background:#9bbc0f; border:4px solid #306230; }
   html[data-theme="gameboy"] .speed { font-size:clamp(34px,11vw,48px); text-shadow:none; }
   html[data-theme="gameboy"] .speed small { font-size:6px; letter-spacing:1px; }
-  html[data-theme="gameboy"] .delta { font-size:7px; line-height:1.9; }
+  html[data-theme="gameboy"] .delta { font-size:8px; line-height:1.9; }
   html[data-theme="gameboy"] .metric { background:#8bac0f; border-color:#306230; }
   html[data-theme="gameboy"] .dists > div { background:#8bac0f; border-color:#306230; }
   html[data-theme="gameboy"] .metric b { font-size:12px; }
   html[data-theme="gameboy"] .dists b { font-size:11px; }
-  html[data-theme="gameboy"] .metric span, html[data-theme="gameboy"] .dists > div { font-size:7px; line-height:1.9; }
+  html[data-theme="gameboy"] .metric span, html[data-theme="gameboy"] .dists > div { font-size:8px; line-height:1.9; }
   html[data-theme="gameboy"] .status { font-size:8px; line-height:1.9; }
   html[data-theme="gameboy"] .status.ok { color:#0f380f; }
   html[data-theme="gameboy"] .status.err { color:#7a0f0f; }
@@ -341,7 +343,7 @@
   html[data-theme="rpg"] .speed small { font-size:6.5px; }
   html[data-theme="rpg"] .delta { font-size:8px; line-height:1.9; }
   html[data-theme="rpg"] .metric b, html[data-theme="rpg"] .dists b { font-family:var(--num); font-size:25px; }
-  html[data-theme="rpg"] .metric span, html[data-theme="rpg"] .dists > div { font-size:6px; line-height:1.9; }
+  html[data-theme="rpg"] .metric span, html[data-theme="rpg"] .dists > div { font-size:7px; line-height:1.9; }
   html[data-theme="rpg"] .metric, html[data-theme="rpg"] .dists > div { background:rgba(10,16,32,.5); border-color:#2b3a63; }
   html[data-theme="rpg"] .status { font-size:8px; line-height:1.9; }
   html[data-theme="rpg"] .bar { height:9px; border-radius:2px; border:1px solid #2b3a63; }
@@ -367,7 +369,7 @@
   html[data-theme="arcade"] .scores .rk, html[data-theme="arcade"] .scores .meta { font-size:7px; line-height:1.8; }
   html[data-theme="gameboy"] .scores li { border-radius:0; background:#8bac0f; border:2px solid var(--line); }
   html[data-theme="gameboy"] .scores .pts { font-size:10px; }
-  html[data-theme="gameboy"] .scores .rk, html[data-theme="gameboy"] .scores .meta { font-size:7px; color:#0f380f; }
+  html[data-theme="gameboy"] .scores .rk, html[data-theme="gameboy"] .scores .meta { font-size:8px; color:#0f380f; }
   html[data-theme="rpg"] .scores li { border-radius:3px; background:rgba(10,16,32,.5); }
   html[data-theme="rpg"] .scores .pts { font-family:var(--num); font-size:24px; }
   html[data-theme="rpg"] .scores .meta { font-family:var(--num); font-size:14px; }
@@ -382,6 +384,21 @@
   html[data-theme="gameboy"] .marks span.lv { background:#0f380f; }
   html[data-theme="rpg"] .marks span { background:rgba(232,238,255,.22); }
   html[data-theme="rpg"] .marks span.lv { background:var(--fast); }
+
+  /* --- tamaño de texto (ajustes) --- */
+  html[data-text="grande"] .sub { font-size:13px; }
+  html[data-text="grande"] .delta { font-size:16px; }
+  html[data-text="grande"] .metric span,
+  html[data-text="grande"] .dists > div { font-size:13px; }
+  html[data-text="grande"] .status { font-size:14px; }
+  html[data-text="grande"] .settings-label { font-size:12px; }
+  html[data-text="grande"] .settings-seg button { font-size:14px; }
+  html[data-text="grande"] .train-edit label { font-size:13px; }
+  html[data-text="grande"] .train-edit input { font-size:14px; }
+  html[data-text="grande"] .program-err { font-size:12.5px; }
+  html[data-text="grande"] .scores .rk,
+  html[data-text="grande"] .scores .meta { font-size:12px; }
+  html[data-text="grande"] .scores-empty { font-size:12.5px; }
 </style>
 </head>
 <body>
@@ -494,6 +511,12 @@
       <button type="button" data-value="auto" class="on">Tema</button>
       <button type="button" data-value="chiptune">Chiptune</button>
       <button type="button" data-value="off">Silencio</button>
+    </div>
+
+    <p class="settings-label">Texto</p>
+    <div class="seg settings-seg" id="textSeg">
+      <button type="button" data-value="normal" class="on">Normal</button>
+      <button type="button" data-value="grande">Grande</button>
     </div>
 
     <p class="settings-label">Entrenamiento</p>
@@ -626,6 +649,7 @@ let combo = 0;          // tramos seguidos sin pausar
 // preferencias (tema, sonido, programa de entrenamiento); no hay datos de sesión
 let theme = 'classic';
 let sound = 'auto';
+let textSize = 'normal';
 let program = PROGRAM.map(b => ({ ...b })); // bloques editables (lento/rápido)
 let preset = 'actual';
 let scores = []; // resúmenes de sesiones completadas (récords)
@@ -750,6 +774,8 @@ function loadPrefs() {
     if (THEMES[t]) theme = t;
     const s = localStorage.getItem('cr.sound');
     if (s === 'auto' || s === 'chiptune' || s === 'off') sound = s;
+    const tx = localStorage.getItem('cr.text');
+    if (tx === 'normal' || tx === 'grande') textSize = tx;
     const raw = localStorage.getItem('cr.program');
     const p = raw ? JSON.parse(raw) : null;
     if (validProgram(p)) program = cloneProgram(p);
@@ -790,6 +816,19 @@ function applySound(name, preview = true) {
     play('coin');
   }
   updateMuteBtn();
+}
+
+// tamaño del texto: normal o grande (los temas retro usan fuentes pixel pequeñas)
+function applyTextSize(name) {
+  if (name !== 'normal' && name !== 'grande') name = 'normal';
+  textSize = name;
+  const root = document.documentElement;
+  if (root && root.dataset) {
+    if (name === 'normal') delete root.dataset.text;
+    else root.dataset.text = name;
+  }
+  markSeg('textSeg', name);
+  savePref('cr.text', name);
 }
 
 function showLevel(msg, ms = 1700) {
@@ -961,6 +1000,7 @@ async function connect() {
     setStatus('Web Bluetooth no disponible: usa Chrome Android por HTTPS', 'err');
     return;
   }
+  ensureAudio(); // gesto de usuario: desbloquea el sonido ya en la conexión
   try {
     device = await navigator.bluetooth.requestDevice({ filters: [{ services: [FTMS_SERVICE] }] });
     device.addEventListener('gattserverdisconnected', onDisconnected);
@@ -1381,6 +1421,8 @@ function releaseWake() {
 }
 document.addEventListener('visibilitychange', () => {
   if ((running || isPaused) && document.visibilityState === 'visible' && !wakeLock) keepAwake();
+  // Chrome suspende el AudioContext al ocultar la pestaña: reanudarlo al volver
+  if (document.visibilityState === 'visible') ensureAudio();
 });
 
 // --- UI ---
@@ -1399,10 +1441,12 @@ loadPrefs();
 loadScores();
 applyTheme(theme);
 applySound(sound, false);
+applyTextSize(textSize);
 syncProgramUI();
 renderScores();
 
 $('settingsBtn').onclick = () => {
+  ensureAudio(); // gesto de usuario: deja el audio listo para el resto de la sesión
   const d = $('settings');
   if (d && d.showModal) d.showModal();
 };
@@ -1413,6 +1457,10 @@ if (themeSeg && themeSeg.querySelectorAll) {
 const soundSeg = $('soundSeg');
 if (soundSeg && soundSeg.querySelectorAll) {
   for (const b of soundSeg.querySelectorAll('button')) b.onclick = () => applySound(b.dataset.value);
+}
+const textSeg = $('textSeg');
+if (textSeg && textSeg.querySelectorAll) {
+  for (const b of textSeg.querySelectorAll('button')) b.onclick = () => applyTextSize(b.dataset.value);
 }
 const presetSeg = $('presetSeg');
 if (presetSeg && presetSeg.querySelectorAll) {

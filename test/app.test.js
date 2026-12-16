@@ -1,7 +1,7 @@
 // Pruebas del script de index.html sin navegador: extrae el bloque <script>
 // principal, lo ejecuta con un DOM falso y comprueba selfCheck, distancia de la
 // cinta, pausa/reanudación, orden de comandos FTMS, la máquina de estados,
-// los temas/sonidos y la puntuación.
+// los temas/sonidos, el tamaño de texto, el programa, los récords y el HUD.
 //
 //   node test/app.test.js
 const fs = require('fs');
@@ -16,9 +16,13 @@ if (main.length !== 1) {
   console.error('FALLO: index.html debe tener un único bloque <script> principal (tiene ' + main.length + ')');
   process.exit(1);
 }
-// el tema guardado se aplica antes del primer pintado (script del <head>)
+// el tema y el tamaño de texto guardados se aplican antes del primer pintado
 if (html.indexOf("localStorage.getItem('cr.theme')") > html.indexOf('<main')) {
   console.error('FALLO: el tema guardado debe aplicarse antes de <main>');
+  process.exit(1);
+}
+if (html.indexOf("localStorage.getItem('cr.text')") > html.indexOf('<main')) {
+  console.error('FALLO: el tamaño de texto guardado debe aplicarse antes de <main>');
   process.exit(1);
 }
 const code = main[0][1];
@@ -124,6 +128,16 @@ vm.runInContext('sound = "auto"; toggleMute()', ctx);
 ok(vm.runInContext('sound', ctx) === 'off' && store['cr.sound'] === 'off', 'mute rápido silencia');
 vm.runInContext('toggleMute()', ctx);
 ok(vm.runInContext('sound', ctx) === 'auto' && store['cr.sound'] === 'auto', 'mute rápido reactiva');
+
+// ---- tamaño de texto ----
+vm.runInContext('applyTextSize("grande")', ctx);
+ok(ctx.document.documentElement.dataset.text === 'grande', 'data-text grande');
+ok(store['cr.text'] === 'grande' && vm.runInContext('textSize', ctx) === 'grande', 'tamaño persistido');
+vm.runInContext('applyTextSize("normal")', ctx);
+ok(!('text' in ctx.document.documentElement.dataset), 'normal quita data-text');
+ok(store['cr.text'] === 'normal', 'normal persistido');
+vm.runInContext('applyTextSize("gigante")', ctx);
+ok(vm.runInContext('textSize', ctx) === 'normal', 'tamaño inválido cae a normal');
 
 // ---- programa y presets ----
 ok(vm.runInContext('program[0].speed + "/" + program[1].seconds', ctx) === '5.4/60', 'programa por defecto');
@@ -343,5 +357,5 @@ const kmText = () => els.kmReal.textContent;
     console.error(failures + ' fallo(s)');
     process.exit(1);
   }
-  console.log('OK: selfCheck, cinta, estados, temas/sonidos, programa, récords y HUD');
+  console.log('OK: selfCheck, cinta, estados, temas/sonidos/texto, programa, récords y HUD');
 })();

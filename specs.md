@@ -33,7 +33,7 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 **Fuera:**
 - Persistencia de datos de entrenamiento (sin backend, sin analytics, sin
   historial detallado). En localStorage solo se guardan preferencias y resúmenes:
-  `cr.theme`, `cr.sound`, `cr.program`, `cr.preset` y `cr.scores`.
+  `cr.theme`, `cr.sound`, `cr.text`, `cr.program`, `cr.preset` y `cr.scores`.
 - Programas con más de dos bloques desde la UI (el código soporta listas, la UI
   edita lento/rápido).
 - Soporte de inclinación, resistencia, frecuencia cardíaca, unidades millas.
@@ -48,7 +48,7 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 | RF-4 | Envío de velocidad objetivo en cada cambio de tramo y reenvío periódico cada `REASSERT_MS` (15 s) por si la cinta pierde el objetivo. |
 | RF-5 | Retraso inicial `START_DELAY_MS` (1.5 s): tras enviar Start, la cinta arranca antes de que comience el cronómetro del tramo 1. Durante ese lapso el estado es "Arrancando" y **Detener cancela** el arranque. |
 | RF-6 | Pantalla: velocidad objetivo en km/h, tiempo restante del tramo ("cambia en MM:SS"), tiempo restante total, contador de tramo (n/N), puntos, anillo de progreso del tramo actual, barra de progreso total con **checkpoints** por tramo (y marcas de nivel) y **botón de silencio** en la esquina. |
-| RF-7 | **Señal auditiva por tema** en los eventos de la sesión (inicio, cambio a rápido, vuelta a lento, ciclo completado, subida de nivel, meta y pausa), con un pack distinto para cada tema visual (§6-bis). Tolerante a fallos y con **un único `AudioContext`**, creado y reanudado en el click de "Iniciar" (la política de autoplay exige un gesto de usuario); nunca se crea uno por tramo. |
+| RF-7 | **Señal auditiva por tema** en los eventos de la sesión (inicio, cambio a rápido, vuelta a lento, ciclo completado, subida de nivel, meta y pausa), con un pack distinto para cada tema visual (§6-bis). Tolerante a fallos y con **un único `AudioContext`**, creado y reanudado en el primer gesto de usuario (Iniciar, Conectar o abrir ajustes; la política de autoplay lo exige) y reanudado al volver a la pestaña; nunca se crea uno por tramo. |
 | RF-8 | **Pausa segura:** detiene el cronómetro, congela el progreso y **envía `Stop` a la cinta** (la cinta no debe quedarse andando sin el usuario). Congela también las dos distancias mostradas. Muestra en pantalla el **total de km recorridos hasta el momento** (estimada y real) y que la cinta está detenida. El botón de acción pasa a ser **Reanudar**. |
 | RF-8-bis | **Reanudar:** vuelve a arrancar la cinta con `Start or Resume` (`0x07`), espera `START_DELAY_MS` y reanuda el cronómetro; el primer tick reenvía la velocidad objetivo del tramo actual. Durante la espera el estado es "Reanudando" y **Detener cancela**. Si el `Start` falla se vuelve a Pausado sin perder el progreso. |
 | RF-9 | **Distancia, doble fuente:** (a) **estimada**, calculada en cada tick como la integral del plan hasta `elapsed` (`distAt(schedule, elapsed)`, no se acumula por delta, no acumula deriva); (b) **real**, leída de la cinta vía Treadmill Data (`0x2ACD`) como diferencia desde la primera lectura tomada tras Start/Reanudar. La UI muestra ambas; la real permanece oculta hasta la primera notificación. Ambas se reinician a 0 al iniciar, resetear o desconectar. |
@@ -59,7 +59,7 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 | RF-14 | Desconexión inesperada: reset de estado (incluidas las distancias), mensaje "Entrenamiento interrumpido", botones deshabilitados hasta reconectar. |
 | RF-15 | Auto-verificación (`selfCheck`) al cargar: valida la construcción del calendario (30/60 min, bloques, bordes de fase, duración parcial 2.5 min), el cálculo de distancia, el parseo de Treadmill Data, la estructura de los packs de sonido/temas y los presets del programa. Lanza error si falla. |
 | RF-16 | **Orden de comandos:** antes de cualquier procedimiento se asegura el control. Si `hasControl` es falso se escribe `Request Control` y se espera su respuesta hasta 1.2 s; si la cinta no contesta se sigue adelante (muchas conceden el control sin notificar). Cualquier respuesta con `result ≠ 0x01` marca `hasControl = false` para reintentar en el siguiente comando. |
-| RF-17 | **Temas y ajustes:** un engranaje en la cabecera abre un diálogo con "Aspecto" (Océano, Arcade, Game Boy, RPG) y "Sonido" (Tema, Chiptune, Silencio). El cambio es inmediato y se conserva entre visitas (`localStorage`), aplicándose antes del primer pintado. Ver §6-bis. |
+| RF-17 | **Temas y ajustes:** un engranaje en la cabecera abre un diálogo con "Aspecto" (Océano, Arcade, Game Boy, RPG), "Sonido" (Tema, Chiptune, Silencio) y "Texto" (Normal, Grande). El cambio es inmediato y se conserva entre visitas (`localStorage`), aplicándose antes del primer pintado. Ver §6-bis. |
 | RF-18 | **Gamificación:** puntos = 100 × tramos completados + 10 × minutos completados; nivel = ⌊tramo actual / `LEVEL_EVERY`⌋ + 1. Al subir de nivel se muestra un aviso "NIVEL n" y suena el evento `level`; al completar la sesión, "¡META! · N puntos" y `finish`. El HUD muestra el nivel junto a los puntos y una **racha** de tramos seguidos sin pausar (a partir de 2). |
 | RF-19 | **Récords:** al completar una sesión se guarda un resumen (duración, puntos, nivel, km estimados/reales y fecha). En ajustes se ven los 5 mejores de la duración seleccionada, ordenados por puntos. Si la sesión supera el mejor registro de esa duración, el aviso de meta añade "¡RÉCORD!". Se conservan las últimas 50 entradas. |
 
@@ -145,8 +145,8 @@ Variables principales:
 - `realDist` — km de la cinta desde el inicio del plan (no crece en pausa).
 - `lastRawKm` — última distancia total notificada por la cinta.
 - `level` — nivel actual (1 al iniciar; sube cada `LEVEL_EVERY` tramos).
-- `theme`, `sound` — preferencias de aspecto y sonido (`classic|arcade|gameboy|rpg`
-  y `auto|chiptune|off`).
+- `theme`, `sound`, `textSize` — preferencias de aspecto, sonido y tamaño de texto
+  (`classic|arcade|gameboy|rpg`, `auto|chiptune|off` y `normal|grande`).
 - `program`, `preset` — bloques lento/rápido activos y preset elegido
   (`suave|actual|fuerte|custom`).
 - `scores` — resúmenes de sesiones completadas (`min`, `pts`, `lvl`, `est`, `real`,
@@ -226,16 +226,18 @@ conectar) no cuentan como activos.
 
 ## 6-bis. Temas visuales y sonoros (pixelart / retro)
 
-**Selector:** botón de engranaje (⚙) en la cabecera → `<dialog>` con dos segmentos:
+**Selector:** botón de engranaje (⚙) en la cabecera → `<dialog>` con tres segmentos:
 
 - **Aspecto:** `Océano` (tema original), `Arcade`, `Game Boy`, `RPG`.
 - **Sonido:** `Tema` (pack del tema activo), `Chiptune` (fuerza el pack arcade),
   `Silencio`.
+- **Texto:** `Normal`, `Grande`.
 
 Los cambios se aplican al instante y se guardan en `localStorage` (`cr.theme`,
-`cr.sound`). El tema se aplica como `data-theme` en `<html>` desde un script del
-`<head>`, antes del primer pintado, para evitar el parpadeo; `Océano` no lleva
-atributo. También se actualiza `<meta name="theme-color">` con el color del tema.
+`cr.sound`, `cr.text`). El tema y el tamaño de texto se aplican como `data-theme` y
+`data-text` en `<html>` desde un script del `<head>`, antes del primer pintado,
+para evitar el parpadeo; `Océano` y `Normal` no llevan atributo. También se
+actualiza `<meta name="theme-color">` con el color del tema.
 
 | Tema | Estética | Paleta | Tipografía | Detalles de UI |
 |------|----------|--------|------------|----------------|
@@ -243,6 +245,13 @@ atributo. También se actualiza `<meta name="theme-color">` con el color del tem
 | **Arcade** | CRT de salón recreativo | negro `#05010d`, cian `#2de2ff`, magenta `#ff3ea5` | Press Start 2P + VT323 | Scanlines y rejilla neón, botones y tarjetas cuadradas con sombra dura, dial cuadrado, textos en mayúsculas. |
 | **Game Boy** | DMG original, 4 tonos verdes | `#8bac0f`, `#9bbc0f`, `#306230`, `#0f380f` | Press Start 2P | Fondo tramado, sin ballena/olas, bordes gruesos, dial "pixel" (sin glow), sin gradientes llamativos. |
 | **RPG** | JRPG de 16 bits nocturno | azul noche `#0a1024`, azul claro `#c9d8ff`, dorado `#ffd35c`, verde `#2f9e44` | Press Start 2P + VT323 | Cielo estrellado, marcos dobles claros, botones con sombra, acentos dorados, barra de progreso verde. |
+
+**Tamaño de texto:** `Grande` aumenta el texto pequeño (subtítulo del programa,
+línea de tramo, etiquetas de métricas y distancias, estado, ajustes y récords)
+sin tocar las cifras grandes del dial. En Game Boy y RPG las etiquetas más
+pequeñas parten de 8 px (antes 6–7 px) para que se lean en pantallas de 320–360 px;
+`Grande` las lleva a 11–13 px. El resto de tamaños se mantiene igual que en
+`Normal`.
 
 Cada tema define su propio pack de sonido (`SOUND_PACKS`), programado con notas
 `[Hz, duración, forma de onda, volumen, retardo]` sobre el `AudioContext` único:
@@ -376,8 +385,9 @@ En el diálogo de ajustes, sección **Entrenamiento**:
   También cubre el editor de programa (presets, rechazo de valores inválidos,
   minutos→segundos, resumen en cabecera y calendario resultante), los récords
   (filtrado por duración, orden por puntos, validación y aviso de récord al
-  terminar), el HUD (checkpoints por tramo y nivel, racha y silencio rápido) y
-  comprueba que el tema guardado se lee antes de `<main>`.
+  terminar), el HUD (checkpoints por tramo y nivel, racha y silencio rápido), el
+  tamaño de texto (persistencia, atributo y fallback) y comprueba que el tema y el
+  tamaño guardados se leen antes de `<main>`.
 - Pruebas manuales pendientes: conexión con cinta real, aceptación/rechazo de
   comandos, comportamiento tras desconexión, reanudación tras pausa (km correctos),
   instalación PWA en Chrome Android y revisión visual de los cuatro temas en móvil.
