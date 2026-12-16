@@ -9,8 +9,9 @@ Entrenamiento por intervalos para cinta de correr por BLE (FTMS), sin build:
   si la cinta los envía (`0x2ACD`), los km reales.
 - Pausa (detiene también la cinta) y Detener (para la cinta y reinicia).
 - Al terminar manda parar a la cinta. Mantiene la pantalla encendida durante la sesión.
-- Cuatro temas visuales (Océano, Arcade, Game Boy, RPG) con sonidos propios, puntos y
-  niveles; el engranaje de la cabecera cambia aspecto y sonido.
+- Cuatro temas visuales (Océano, Arcade, Game Boy, RPG) con sonidos propios, puntos,
+  niveles y récords locales; el engranaje de la cabecera cambia aspecto, sonido,
+  programa y muestra los récords.
 - PWA instalable en Android (manifest + service worker).
 
 ## Uso

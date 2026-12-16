@@ -191,6 +191,15 @@
   .train-edit .unit { font-size:10px; letter-spacing:.4px; white-space:nowrap; }
   .program-err { margin:0; font-size:11px; line-height:1.4; color:#ff9b9b; }
 
+  /* récords */
+  .scores { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
+  .scores li { display:grid; grid-template-columns:16px auto 1fr; align-items:baseline; gap:8px;
+    padding:6px 8px; border-radius:8px; background:rgba(255,255,255,.04); border:1px solid var(--line); }
+  .scores .rk { font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .scores .pts { font-size:15px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .scores .meta { font-size:10px; color:var(--dim); text-align:right; }
+  .scores-empty { margin:0; font-size:11px; color:var(--dim); }
+
   /* ================= TEMA ARCADE (CRT) ================= */
   html[data-theme="arcade"] {
     --abyss:#05010d; --card:rgba(13,4,30,.9); --line:#2de2ff;
@@ -339,6 +348,17 @@
     font-family:var(--num); font-size:18px; }
   html[data-theme="arcade"] .program-err, html[data-theme="gameboy"] .program-err { font-size:8px; line-height:1.7; }
   html[data-theme="gameboy"] .program-err { color:#7a0f0f; }
+
+  /* récords en temas retro */
+  html[data-theme="arcade"] .scores li { border-radius:0; border:2px solid var(--line); background:#130727; }
+  html[data-theme="arcade"] .scores .pts { font-family:var(--num); font-size:24px; }
+  html[data-theme="arcade"] .scores .rk, html[data-theme="arcade"] .scores .meta { font-size:7px; line-height:1.8; }
+  html[data-theme="gameboy"] .scores li { border-radius:0; background:#8bac0f; border:2px solid var(--line); }
+  html[data-theme="gameboy"] .scores .pts { font-size:10px; }
+  html[data-theme="gameboy"] .scores .rk, html[data-theme="gameboy"] .scores .meta { font-size:7px; color:#0f380f; }
+  html[data-theme="rpg"] .scores li { border-radius:3px; background:rgba(10,16,32,.5); }
+  html[data-theme="rpg"] .scores .pts { font-family:var(--num); font-size:24px; }
+  html[data-theme="rpg"] .scores .meta { font-family:var(--num); font-size:14px; }
 </style>
 </head>
 <body>
@@ -468,6 +488,10 @@
     </div>
     <p class="program-err" id="programErr" hidden>Velocidad entre 1 y 25 km/h y duración entre 0,5 y 60 min.</p>
 
+    <p class="settings-label">Récords <span id="scoreDur">30 min</span></p>
+    <ol class="scores" id="scores"></ol>
+    <p class="scores-empty" id="scoresEmpty">Aún no hay sesiones completadas.</p>
+
     <button type="submit" value="close" class="go">Cerrar</button>
   </form>
 </dialog>
@@ -573,6 +597,7 @@ let theme = 'classic';
 let sound = 'auto';
 let program = PROGRAM.map(b => ({ ...b })); // bloques editables (lento/rápido)
 let preset = 'actual';
+let scores = []; // resúmenes de sesiones completadas (récords)
 
 function setStatus(msg, cls = '') {
   const el = $('status');
@@ -814,6 +839,58 @@ function syncProgramUI() {
   fillProgramInputs();
   updateProgramSummary();
   markSeg('presetSeg', preset);
+}
+
+// --- récords (HIGH SCORES): solo resúmenes de sesiones completadas ---
+function validScore(s) {
+  return s && isFinite(s.pts) && s.pts >= 0 && isFinite(s.min) && s.min > 0 &&
+    isFinite(s.est) && s.est >= 0 && (s.real === null || isFinite(s.real)) &&
+    typeof s.date === 'string' && isFinite(s.lvl);
+}
+
+function loadScores() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('cr.scores') || '[]');
+    if (Array.isArray(raw)) scores = raw.filter(validScore).slice(-50);
+  } catch (e) { scores = []; }
+}
+
+function bestScore(min) {
+  return scores.filter(s => s.min === min).reduce((best, s) => Math.max(best, s.pts), 0);
+}
+
+function fmtScoreDate(ts) {
+  const d = new Date(ts);
+  return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0');
+}
+
+// Guarda la sesión y devuelve true si es récord para esa duración.
+function saveScore(entry) {
+  const record = entry.pts > bestScore(entry.min);
+  scores.push(entry);
+  if (scores.length > 50) scores = scores.slice(-50);
+  savePref('cr.scores', JSON.stringify(scores));
+  renderScores();
+  return record;
+}
+
+function renderScores() {
+  const list = $('scores');
+  if (!list) return;
+  const dur = $('scoreDur');
+  if (dur) dur.textContent = minutes + ' min';
+  const rows = scores
+    .filter(s => s.min === minutes)
+    .sort((a, b) => b.pts - a.pts)
+    .slice(0, 5);
+  list.innerHTML = rows.map((s, i) =>
+    '<li><span class="rk">' + (i + 1) + '</span>' +
+    '<span class="pts">' + s.pts + '</span>' +
+    '<span class="meta">' + fmtKm(s.est) + ' km' +
+    (s.real !== null ? ' · ' + fmtKm(s.real) + ' cinta' : '') +
+    ' · ' + s.date + '</span></li>').join('');
+  const empty = $('scoresEmpty');
+  if (empty) empty.hidden = rows.length > 0;
 }
 
 // --- BLE ---
@@ -1102,7 +1179,15 @@ function finish() {
   $('m30').disabled = false;
   $('m60').disabled = false;
   play('finish');
-  showLevel('¡META! · ' + points + ' pts', 2600);
+  const record = saveScore({
+    min: minutes,
+    est,
+    real: realBase !== null ? realDist : null,
+    pts: points,
+    lvl: level,
+    date: fmtScoreDate(Date.now()),
+  });
+  showLevel('¡META! · ' + points + ' pts' + (record ? ' · ¡RÉCORD!' : ''), 2600);
 }
 
 function tick() {
@@ -1235,9 +1320,11 @@ $('m60').onclick = () => selectMinutes(60);
 
 // --- ajustes: tema visual, sonido y programa ---
 loadPrefs();
+loadScores();
 applyTheme(theme);
 applySound(sound, false);
 syncProgramUI();
+renderScores();
 
 $('settingsBtn').onclick = () => {
   const d = $('settings');
@@ -1268,6 +1355,7 @@ function selectMinutes(m) {
   minutes = m;
   $('m30').classList.toggle('on', m === 30);
   $('m60').classList.toggle('on', m === 60);
+  renderScores();
 }
 
 // --- PWA ---

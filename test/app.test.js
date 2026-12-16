@@ -147,6 +147,32 @@ ok(vm.runInContext('program[0].seconds', ctx) === 150, 'minutos a segundos: ' + 
 ok(vm.runInContext('preset', ctx) === 'custom', 'edición manual = personalizado');
 vm.runInContext('applyPreset("actual")', ctx);
 
+// ---- récords ----
+ok(vm.runInContext('scores.length', ctx) === 0, 'sin récords al cargar');
+const save = vm.runInContext('saveScore', ctx);
+ok(save({ min: 30, est: 3.23, real: null, pts: 2300, lvl: 3, date: '16/12' }) === true,
+  'primera sesión = récord');
+ok(save({ min: 30, est: 2.5, real: 2.4, pts: 1500, lvl: 2, date: '15/12' }) === false,
+  'puntuación menor no es récord');
+ok(save({ min: 30, est: 3.3, real: null, pts: 2600, lvl: 4, date: '14/12' }) === true,
+  'puntuación mayor = récord');
+ok(save({ min: 60, est: 6.4, real: null, pts: 5000, lvl: 6, date: '13/12' }) === true,
+  'récord de 60 min');
+vm.runInContext('minutes = 30; renderScores()', ctx);
+ok(/2600/.test(els.scores.innerHTML) && !/5000/.test(els.scores.innerHTML),
+  'récords filtrados por duración');
+ok(els.scores.innerHTML.indexOf('2600') < els.scores.innerHTML.indexOf('2300'),
+  'récords ordenados por puntos');
+ok(els.scoresEmpty.hidden === true, 'sin mensaje de vacío con récords');
+vm.runInContext('minutes = 60; renderScores()', ctx);
+ok(/5000/.test(els.scores.innerHTML), 'récord de 60 visible');
+vm.runInContext('scores = []; minutes = 30; renderScores()', ctx);
+ok(els.scoresEmpty.hidden === false, 'mensaje de vacío sin récords');
+const validScores = vm.runInContext(
+  '[validScore({pts:1}), validScore({min:30,est:1,real:null,pts:10,lvl:1,date:"16/12"})]', ctx);
+ok(validScores[0] === false && validScores[1] === true, 'validación de entradas de récord');
+ok(/^\d{2}\/\d{2}$/.test(vm.runInContext('fmtScoreDate(Date.now())', ctx)), 'fecha dd/mm');
+
 // Paquete Treadmill Data (0x2ACD) con Flags + campos opcionales + distancia uint24
 function packet(metres, { speed = true, avg = false } = {}) {
   const flags = (speed ? 0 : 1) | (avg ? 2 : 0) | 4;
@@ -287,15 +313,21 @@ const kmText = () => els.kmReal.textContent;
   ok(els.score.textContent === '0' && vm.runInContext('level', ctx) === 1, 'Detener resetea puntos y nivel');
 
   // ---- fin de sesión ----
+  vm.runInContext('scores = [];', ctx);
   await vm.runInContext('start()', ctx);
   vm.runInContext('pausedElapsed = totalSeconds; runStart = Date.now(); tick()', ctx);
   ok(vm.runInContext('!running', ctx), 'el fin para el cronómetro');
   ok(els.delta.textContent.startsWith('¡Completado!'), 'texto de fin: ' + els.delta.textContent);
   ok(els.start.hidden === false && els.stop.hidden === true, 'fin: Iniciar visible');
+  ok(vm.runInContext('scores.length', ctx) === 1, 'fin guarda la sesión en récords');
+  ok(vm.runInContext('scores[0].min', ctx) === 30 && vm.runInContext('scores[0].pts', ctx) === 2300,
+    'resumen guardado: ' + vm.runInContext('JSON.stringify(scores[0])', ctx));
+  ok(JSON.parse(store['cr.scores']).length === 1, 'récord persistido');
+  ok(els.levelUp.textContent.includes('¡RÉCORD!'), 'aviso de récord: ' + els.levelUp.textContent);
 
   if (failures) {
     console.error(failures + ' fallo(s)');
     process.exit(1);
   }
-  console.log('OK: selfCheck, distancia de cinta, pausa/reanudación, comandos y estados, temas/sonidos y puntuación');
+  console.log('OK: selfCheck, cinta, estados, temas/sonidos, programa y récords');
 })();

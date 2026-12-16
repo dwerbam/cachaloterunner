@@ -27,12 +27,13 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
   guarda en localStorage.
 - Editor del entrenamiento: dos bloques (lento/rápido) con presets Suave, Actual
   y Fuerte, validación y resumen en la cabecera (ver §6-ter).
+- Tabla de récords local con las mejores sesiones por duración (puntos, km y fecha).
 - PWA instalable en Android (manifest + service worker).
 
 **Fuera:**
 - Persistencia de datos de entrenamiento (sin backend, sin analytics, sin
-  historial). En localStorage solo se guardan preferencias: `cr.theme`,
-  `cr.sound`, `cr.program` y `cr.preset`.
+  historial detallado). En localStorage solo se guardan preferencias y resúmenes:
+  `cr.theme`, `cr.sound`, `cr.program`, `cr.preset` y `cr.scores`.
 - Programas con más de dos bloques desde la UI (el código soporta listas, la UI
   edita lento/rápido).
 - Soporte de inclinación, resistencia, frecuencia cardíaca, unidades millas.
@@ -60,6 +61,7 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 | RF-16 | **Orden de comandos:** antes de cualquier procedimiento se asegura el control. Si `hasControl` es falso se escribe `Request Control` y se espera su respuesta hasta 1.2 s; si la cinta no contesta se sigue adelante (muchas conceden el control sin notificar). Cualquier respuesta con `result ≠ 0x01` marca `hasControl = false` para reintentar en el siguiente comando. |
 | RF-17 | **Temas y ajustes:** un engranaje en la cabecera abre un diálogo con "Aspecto" (Océano, Arcade, Game Boy, RPG) y "Sonido" (Tema, Chiptune, Silencio). El cambio es inmediato y se conserva entre visitas (`localStorage`), aplicándose antes del primer pintado. Ver §6-bis. |
 | RF-18 | **Gamificación:** puntos = 100 × tramos completados + 10 × minutos completados; nivel = ⌊tramo actual / `LEVEL_EVERY`⌋ + 1. Al subir de nivel se muestra un aviso "NIVEL n" y suena el evento `level`; al completar la sesión, "¡META! · N puntos" y `finish`. |
+| RF-19 | **Récords:** al completar una sesión se guarda un resumen (duración, puntos, nivel, km estimados/reales y fecha). En ajustes se ven los 5 mejores de la duración seleccionada, ordenados por puntos. Si la sesión supera el mejor registro de esa duración, el aviso de meta añade "¡RÉCORD!". Se conservan las últimas 50 entradas. |
 
 ## 4. Protocolo BLE (FTMS)
 
@@ -147,6 +149,8 @@ Variables principales:
   y `auto|chiptune|off`).
 - `program`, `preset` — bloques lento/rápido activos y preset elegido
   (`suave|actual|fuerte|custom`).
+- `scores` — resúmenes de sesiones completadas (`min`, `pts`, `lvl`, `est`, `real`,
+  `date`), como máximo 50.
 - `audioCtx`, `wakeLock`.
 
 La distancia estimada no tiene variable propia: se calcula con
@@ -265,6 +269,10 @@ Cada tema define su propio pack de sonido (`SOUND_PACKS`), programado con notas
   en los tramos 5, 9, 13…). Al subir se muestra `NIVEL n` en un overlay centrado
   (`aria-live="polite"`, 1.7 s) y suena `level`. En la meta el overlay muestra
   `¡META! · N puntos` durante 2.6 s y suena `finish`.
+- **Récords:** al completar la sesión se guarda un resumen en `cr.scores`. En
+  ajustes, "Récords" muestra el top 5 por puntos de la duración activa (30/60 min),
+  con km estimados/reales y fecha `dd/mm`. Si la sesión supera el mejor registro
+  de esa duración, la meta añade `· ¡RÉCORD!`. Se guardan como máximo 50 entradas.
 - Los avisos son `pointer-events:none`: nunca bloquean los botones.
 
 ## 6-ter. Editor de entrenamiento
@@ -357,8 +365,9 @@ En el diálogo de ajustes, sección **Entrenamiento**:
   sonido, los packs de notas (nivel arcade = 6 notas cuadradas, silencio = 0,
   chiptune usa el pack arcade) y la puntuación/niveles (nivel 2 al tramo 5).
   También cubre el editor de programa (presets, rechazo de valores inválidos,
-  minutos→segundos, resumen en cabecera y calendario resultante) y comprueba que
-  el tema guardado se lee antes de `<main>`.
+  minutos→segundos, resumen en cabecera y calendario resultante), los récords
+  (filtrado por duración, orden por puntos, validación y aviso de récord al
+  terminar) y comprueba que el tema guardado se lee antes de `<main>`.
 - Pruebas manuales pendientes: conexión con cinta real, aceptación/rechazo de
   comandos, comportamiento tras desconexión, reanudación tras pausa (km correctos),
   instalación PWA en Chrome Android y revisión visual de los cuatro temas en móvil.
@@ -376,9 +385,9 @@ En el diálogo de ajustes, sección **Entrenamiento**:
    El `uint24` envuelve a 16.777 km (irrelevante en sesiones de 1 h); si el
    contador se reinicia, se re-basa y puede perder hasta esa lectura. Si la cinta
    no emite `0x2ACD`, solo se muestra la estimada.
-3. **Sin persistencia de entrenamiento:** si se recarga o el sistema mata la
-   pestaña se pierde la conexión y el progreso en curso. Solo se conservan el tema
-   y el sonido elegidos (localStorage).
+3. **Sin persistencia de la sesión en curso:** si se recarga o el sistema mata la
+   pestaña se pierde la conexión y el progreso. Solo se conservan preferencias y
+   el resumen de sesiones completadas (`cr.scores`).
 4. **PWA vs. Bluetooth en iOS:** instalable solo en Chromium/Android; en iOS se usa
    como web normal (sin BLE).
 5. **El timer usa `Date.now()`** con intervalo de 250 ms: precisión de tramo y km
