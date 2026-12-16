@@ -186,7 +186,8 @@ const kmText = () => els.kmReal.textContent;
   ctx.realSetSpeed = vm.runInContext('setSpeed', ctx);
   vm.runInContext(`
     sendCommand = async () => true;
-    machineStop = () => true;
+    stopCalls = 0;
+    machineStop = () => { stopCalls++; return true; };
     keepAwake = async () => {};
     setSpeed = () => true;
     control = {}; hasControl = true; minutes = 30;
@@ -204,12 +205,16 @@ const kmText = () => els.kmReal.textContent;
 
   vm.runInContext('pause()', ctx);
   ok(vm.runInContext('isPaused && !running', ctx), 'tras Pausar');
+  ok(vm.runInContext('stopCalls', ctx) === 1, 'Pausar detiene la cinta (Stop)');
+  ok(els.delta.textContent.startsWith('Pausado') && els.delta.textContent.includes('cinta detenida'),
+    'texto de pausa: ' + els.delta.textContent);
   ok(els.start.hidden === false && els.stop.hidden === false && els.pause.hidden === true,
     'en pausa: Reanudar + Detener');
   ok(els.delta.textContent.startsWith('Pausado'), 'texto de pausa: ' + els.delta.textContent);
 
   await vm.runInContext('start()', ctx); // reanudar
-  ok(vm.runInContext('running && !isPaused', ctx), 'tras Reanudar');
+  ok(vm.runInContext('running && !isPaused && !starting', ctx), 'tras Reanudar');
+  ok(vm.runInContext('lastSpeedIdx', ctx) === 0, 'Reanudar reenvía la velocidad del tramo');
   ok(els.pause.hidden === false && els.stop.hidden === true, 'tras Reanudar: solo Pausar');
 
   vm.runInContext('pause()', ctx);

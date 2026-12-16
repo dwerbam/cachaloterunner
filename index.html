@@ -871,8 +871,26 @@ async function start() {
   ensureAudio(); // dentro del gesto de usuario
   play('start');
 
-  // reanudar desde pausa
+  // reanudar desde pausa: la cinta está detenida, hay que arrancarla otra vez
   if (isPaused) {
+    starting = true;
+    realBase = null; // re-basar la distancia de la cinta al reanudar
+    $('start').hidden = true;
+    $('pause').hidden = true;
+    $('stop').hidden = false; // Detener cancela la reanudación
+    $('delta').textContent = 'Reanudando cinta...';
+    if (!await sendCommand([0x07])) { // Start or Resume
+      starting = false;
+      $('start').hidden = false;
+      $('pause').hidden = true;
+      $('stop').hidden = false;
+      $('delta').textContent = 'Pausado · cinta detenida · no se pudo reanudar';
+      return;
+    }
+    await new Promise(r => setTimeout(r, START_DELAY_MS));
+    if (!starting) return; // cancelado con Detener
+    starting = false;
+    if (!control) return stopSession('Detenido');
     running = true;
     isPaused = false;
     document.body.classList.add('running');
@@ -881,9 +899,8 @@ async function start() {
     $('start').hidden = true;
     $('stop').hidden = true;
     $('pause').hidden = false;
-    realBase = null; // re-basar la distancia de la cinta al reanudar
+    lastSpeedIdx = -1; // que el primer tick reenvíe la velocidad del tramo actual
     runStart = Date.now();
-    $('delta').textContent = 'Reanudando...';
     tick();
     timer = setInterval(tick, 250);
     return;
@@ -1023,6 +1040,7 @@ function pause() {
   running = false;
   isPaused = true;
   realOffset = realDist; // congelar la distancia de la cinta durante la pausa
+  machineStop(); // seguridad: parar también la cinta
   document.body.classList.remove('running');
   document.body.classList.add('paused');
   setStartLabel('Reanudar');
@@ -1030,7 +1048,7 @@ function pause() {
   $('pause').hidden = true;
   $('stop').hidden = false;
   const km = distAt(schedule, pausedElapsed);
-  $('delta').textContent = 'Pausado · ' + fmtKm(km) + ' km estimados' +
+  $('delta').textContent = 'Pausado · cinta detenida · ' + fmtKm(km) + ' km estimados' +
     (realBase !== null ? ' · ' + fmtKm(realDist) + ' km cinta' : '');
   play('pause');
 }

@@ -7,7 +7,7 @@ Entrenamiento por intervalos para cinta de correr por BLE (FTMS), sin build:
 - 30 o 60 min: 5.4 km/h durante 2 min, 8.6 km/h durante 1 min, repitiendo hasta agotar el tiempo.
 - Muestra velocidad objetivo, tiempo restante del tramo, tiempo total, km estimados y,
   si la cinta los envía (`0x2ACD`), los km reales.
-- Pausa (sin parar la cinta) y Detener (para la cinta y reinicia).
+- Pausa (detiene también la cinta) y Detener (para la cinta y reinicia).
 - Al terminar manda parar a la cinta. Mantiene la pantalla encendida durante la sesión.
 - Cuatro temas visuales (Océano, Arcade, Game Boy, RPG) con sonidos propios, puntos y
   niveles; el engranaje de la cabecera cambia aspecto y sonido.

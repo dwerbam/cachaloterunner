@@ -33,7 +33,6 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
   `cr.sound`.
 - Personalización del programa desde la UI (se edita `PROGRAM` en el código).
 - Soporte de inclinación, resistencia, frecuencia cardíaca, unidades millas.
-- Parada automática de la cinta al pausar (la pausa no envía `Stop`; ver RF-8).
 
 ## 3. Requerimientos funcionales
 
@@ -46,7 +45,8 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 | RF-5 | Retraso inicial `START_DELAY_MS` (1.5 s): tras enviar Start, la cinta arranca antes de que comience el cronómetro del tramo 1. Durante ese lapso el estado es "Arrancando" y **Detener cancela** el arranque. |
 | RF-6 | Pantalla: velocidad objetivo en km/h, tiempo restante del tramo ("cambia en MM:SS"), tiempo restante total, contador de tramo (n/N), puntos, anillo de progreso del tramo actual y barra de progreso total. |
 | RF-7 | **Señal auditiva por tema** en los eventos de la sesión (inicio, cambio a rápido, vuelta a lento, ciclo completado, subida de nivel, meta y pausa), con un pack distinto para cada tema visual (§6-bis). Tolerante a fallos y con **un único `AudioContext`**, creado y reanudado en el click de "Iniciar" (la política de autoplay exige un gesto de usuario); nunca se crea uno por tramo. |
-| RF-8 | **Pausa:** detiene el cronómetro y congela el progreso del entrenamiento **sin enviar Stop a la cinta** (la cinta sigue a la velocidad actual). Congela también las dos distancias mostradas. Muestra en pantalla el **total de km recorridos hasta el momento** (estimada y real). El botón de acción pasa a ser **Reanudar**. |
+| RF-8 | **Pausa segura:** detiene el cronómetro, congela el progreso y **envía `Stop` a la cinta** (la cinta no debe quedarse andando sin el usuario). Congela también las dos distancias mostradas. Muestra en pantalla el **total de km recorridos hasta el momento** (estimada y real) y que la cinta está detenida. El botón de acción pasa a ser **Reanudar**. |
+| RF-8-bis | **Reanudar:** vuelve a arrancar la cinta con `Start or Resume` (`0x07`), espera `START_DELAY_MS` y reanuda el cronómetro; el primer tick reenvía la velocidad objetivo del tramo actual. Durante la espera el estado es "Reanudando" y **Detener cancela**. Si el `Start` falla se vuelve a Pausado sin perder el progreso. |
 | RF-9 | **Distancia, doble fuente:** (a) **estimada**, calculada en cada tick como la integral del plan hasta `elapsed` (`distAt(schedule, elapsed)`, no se acumula por delta, no acumula deriva); (b) **real**, leída de la cinta vía Treadmill Data (`0x2ACD`) como diferencia desde la primera lectura tomada tras Start/Reanudar. La UI muestra ambas; la real permanece oculta hasta la primera notificación. Ambas se reinician a 0 al iniciar, resetear o desconectar. |
 | RF-10 | **Detener = reset:** el botón **Detener** solo existe en pausa y durante el arranque (donde cancela). Al pulsarlo se envía `Stop` a la cinta, se limpian cronómetro, distancias y estado, y vuelve a estado de inicio (listo para una nueva sesión). No hay Detener mientras corre: primero se pausa; desde pausa, Detener es la única salida. |
 | RF-11 | **Botones minimizados** — como máximo 3 controles activos (conexión + duración + acción) y un solo botón de acción principal, salvo en pausa (Reanudar + Detener). Ver §6. |
@@ -154,8 +154,10 @@ Sin conexión ──Conectar──► Conectado
 Conectado ──Iniciar──► Arrancando (envía Start, espera START_DELAY_MS)
 Arrancando ──(fin de la espera)──► Corriendo
 Arrancando ──Detener──► Detenido (reset y vuelve a Conectado)
-Corriendo ──Pausar──► Pausado (no envía nada a la cinta)
-Pausado ──Reanudar──► Corriendo
+Corriendo ──Pausar──► Pausado (envía Stop a la cinta)
+Pausado ──Reanudar──► Reanudando (envía Start, espera START_DELAY_MS)
+Reanudando ──(fin de la espera)──► Corriendo
+Reanudando ──Detener──► Detenido (reset)
 Pausado ──Detener──► Detenido (envía Stop, limpia todo)
 Corriendo ──(elapsed ≥ total)──► Finalizado (envía Stop)
 cualquier estado ──desconexión BLE──► Sin conexión (reset, "Entrenamiento interrumpido")
@@ -188,6 +190,7 @@ conectar) no cuentan como activos.
 | Arrancando (1.5 s) | **Detener** (cancela y vuelve a idle) + Desconectar |
 | Corriendo | **Pausar** + Desconectar (segmento deshabilitado, no oculto) |
 | Pausado | **Reanudar** + **Detener** + Desconectar (segmento deshabilitado; destacan los km estimados y reales) |
+| Reanudando (1.5 s) | **Detener** (cancela y vuelve a idle) + Desconectar |
 
 - **No existe Detener mientras corre:** la única interrupción durante el
   entrenamiento es Pausar; Detener aparece solo en pausa (o en el arranque) y hace
@@ -322,7 +325,8 @@ Cada tema define su propio pack de sonido (`SOUND_PACKS`), programado con notas
   falso y un `AudioContext` simulado. Prueba además la distancia real (base, pausa,
   reanudación, reset del contador de la cinta), el orden `Request Control` →
   comando, la codificación de `Set Target Speed`, las transiciones de estado
-  (Iniciar/Pausar/Reanudar/Detener/fin), la aplicación y persistencia de tema y
+  (Iniciar/Pausar/Reanudar/Detener/fin; la pausa envía `Stop` y reanudar vuelve a
+  enviar la velocidad), la aplicación y persistencia de tema y
   sonido, los packs de notas (nivel arcade = 6 notas cuadradas, silencio = 0,
   chiptune usa el pack arcade) y la puntuación/niveles (nivel 2 al tramo 5).
   También comprueba que el tema guardado se lee antes de `<main>`.
@@ -332,9 +336,11 @@ Cada tema define su propio pack de sonido (`SOUND_PACKS`), programado con notas
 
 ## 10. Riesgos y mejoras conocidas
 
-1. **La cinta sigue andando en pausa.** La pausa es solo de la app (no envía
-   `Stop`), así que la cinta mantiene la velocidad actual. Es peligroso si el
-   usuario se baja sin detener la cinta: conviene usar "Detener" o el botón físico.
+1. **Pausa/reanudación depende del firmware.** La pausa envía `Stop` y la
+   reanudación `Start` + velocidad, pero hay cintas que ignoran `Stop` (la cinta
+   sigue andando) o que exigen pulsar Start en el panel físico para reanudar. En
+   ese caso la app puede creer que corre mientras la cinta está parada (o al
+   revés). El botón físico de parada de emergencia sigue siendo la referencia.
 2. **Distancia de la cinta según firmware.** El estándar fija `uint24` en metros
    después de flags/speed/avg speed, pero hay cintas que reportan con resolución de
    10 m, que no reinician el contador al empezar o que meten campos propietarios.
