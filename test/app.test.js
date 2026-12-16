@@ -76,7 +76,7 @@ const ctx = {
   console: { log() {}, error() {} },
   navigator: {},
   matchMedia: () => ({ matches: false }),
-  setTimeout: (fn, ms) => { if (ms !== 5000) fn(); return 0; },
+  setTimeout: fn => { fn(); return 0; },
   clearTimeout() {},
   setInterval: () => 1,
   clearInterval() {},
@@ -204,15 +204,32 @@ function packet(metres, { speed = true, avg = false } = {}) {
 const kmText = () => els.kmReal.textContent;
 
 (async () => {
-  // La distancia opcional no debe impedir que una cinta controlable pueda iniciar.
+  // Secuencia Bluetooth de la versión que funcionaba: datos, control, petición.
+  const steps = [];
+  let finishSubscription;
   const controlPoint = {
-    async startNotifications() {},
+    startNotifications() {
+      steps.push('respuestas');
+      return new Promise(resolve => { finishSubscription = resolve; });
+    },
     addEventListener() {},
-    async writeValue() {},
+    async writeValue(bytes) {
+      steps.push(bytes[0]);
+      if (bytes[0] === 0x00) ctx.onControlResponse({
+        target: { value: new DataView(new Uint8Array([0x80, 0x00, 0x01]).buffer) },
+      });
+    },
+  };
+  const dataPoint = {
+    startNotifications() {
+      steps.push('telemetría');
+      return new Promise(() => {});
+    },
   };
   const service = {
-    getCharacteristic(uuid) {
-      return uuid === 0x2ad9 ? Promise.resolve(controlPoint) : new Promise(() => {});
+    async getCharacteristic(uuid) {
+      steps.push(uuid.toString(16));
+      return uuid === 0x2ad9 ? controlPoint : dataPoint;
     },
   };
   const treadmill = {
@@ -227,94 +244,36 @@ const kmText = () => els.kmReal.textContent;
   };
   ctx.navigator.bluetooth = { requestDevice: async () => treadmill };
   els.start.disabled = true;
-  await ctx.connect();
+  const connecting = ctx.connect();
+  await new Promise(setImmediate);
+  ok(els.start.disabled && steps.join(',') === '2acd,2ad9,respuestas',
+    'descubre Treadmill Data antes del Control Point y espera sus respuestas');
+  finishSubscription();
+  await connecting;
   ok(!els.start.disabled && !els.disconnect.hidden && els.connect.hidden,
-    'Iniciar habilitado aunque falten los datos opcionales');
-  ok(els.status.textContent.includes('Conectada'), 'conexión lista: ' + els.status.textContent);
+    'Iniciar habilitado con el Control Point listo');
+  ok(steps.join(',') === '2acd,2ad9,respuestas,0', 'solicita control al conectar');
+  await els.start.onclick();
+  await new Promise(setImmediate);
+  ok(vm.runInContext('running', ctx) && steps.slice(3).join(',') === '0,7,2,telemetría',
+    'inicia y fija la velocidad antes de suscribir la distancia');
   ctx.onDisconnected();
   ok(els.start.disabled, 'desconexión deshabilita Iniciar');
 
   treadmill.gatt.connected = true;
-  service.getCharacteristic = async () => { throw new Error('control no disponible'); };
+  controlPoint.startNotifications = async () => {};
+  service.getCharacteristic = async uuid => {
+    if (uuid === 0x2ad9) return controlPoint;
+    throw new Error('distancia no disponible');
+  };
+  await ctx.connect();
+  ok(!els.start.disabled, 'Iniciar habilitado aunque falten los datos opcionales');
+  ctx.onDisconnected();
+  service.getCharacteristic = async () => { throw new Error('control FTMS no disponible'); };
   await ctx.connect();
   ok(els.start.disabled && !els.connect.hidden && !els.connect.disabled,
     'control FTMS ausente mantiene Iniciar deshabilitado y permite reintentar');
   ok(els.status.textContent.includes('control FTMS'), 'error de control visible: ' + els.status.textContent);
-
-  const immediateTimeout = ctx.setTimeout;
-  ctx.setTimeout = () => 1; // la cinta responde antes de agotar el plazo
-  service.getCharacteristic = async () => controlPoint;
-  controlPoint.writeValue = async () => ctx.onControlResponse({
-    target: { value: new DataView(new Uint8Array([0x80, 0x00, 0x05]).buffer) },
-  });
-  treadmill.gatt.connected = true;
-  await ctx.connect();
-  ok(!els.start.disabled, 'la conexión no espera Request Control');
-  ok(!await ctx.sendCommand([0x07]), 'control rechazado impide enviar Start');
-  controlPoint.writeValue = async () => { throw new Error('falló escritura'); };
-  ok(!await ctx.sendCommand([0x07]), 'error al solicitar control impide enviar Start');
-  ctx.onDisconnected();
-
-  const connectionWrites = [];
-  controlPoint.writeValue = async bytes => {
-    connectionWrites.push(bytes[0]);
-    if (bytes[0] === 0x00) ctx.onControlResponse({
-      target: { value: new DataView(new Uint8Array([0x80, 0x00, 0x01]).buffer) },
-    });
-  };
-  service.getCharacteristic = uuid =>
-    uuid === 0x2ad9 ? Promise.resolve(controlPoint) : new Promise(() => {});
-  treadmill.gatt.connected = true;
-  await ctx.connect();
-  ctx.setTimeout = immediateTimeout;
-  await els.start.onclick();
-  ok(vm.runInContext('running', ctx) && connectionWrites.slice(0, 2).join(',') === '0,7' &&
-    connectionWrites.filter(op => op === 0).length === 1,
-    'control confirmado antes de Start, sin petición duplicada: ' + connectionWrites);
-  vm.runInContext('hasControl = false; pendingControl = null', ctx);
-  ctx.onControlResponse({
-    target: { value: new DataView(new Uint8Array([0x80, 0x00, 0x01]).buffer) },
-  });
-  ok(vm.runInContext('hasControl', ctx), 'se registra una confirmación tardía de control');
-  ctx.onDisconnected();
-
-  let expire;
-  ctx.setTimeout = (fn, ms) => {
-    if (ms === 5000) expire = fn;
-    else immediateTimeout(fn, ms);
-    return 1;
-  };
-  let notificationsStarted;
-  const pendingNotifications = new Promise(resolve => { notificationsStarted = resolve; });
-  controlPoint.startNotifications = () => {
-    notificationsStarted();
-    return new Promise(() => {});
-  };
-  treadmill.gatt.connected = true;
-  const connecting = ctx.connect();
-  await pendingNotifications;
-  expire();
-  await connecting;
-  ok(els.start.disabled && !els.connect.disabled && !treadmill.gatt.connected &&
-    els.status.textContent.includes('Tiempo agotado: activar las respuestas'),
-    'si la suscripción se atasca, se informa del paso y se puede reconectar');
-
-  controlPoint.startNotifications = async () => {};
-  const stalledWrites = [];
-  controlPoint.writeValue = bytes => {
-    stalledWrites.push(bytes[0]);
-    return new Promise(() => {});
-  };
-  treadmill.gatt.connected = true;
-  await ctx.connect();
-  ok(!els.start.disabled && stalledWrites.length === 0, 'Iniciar se habilita sin escribir comandos');
-  const sending = ctx.sendCommand([0x07]);
-  expire();
-  ok(!await sending && stalledWrites.join(',') === '0' &&
-    els.status.textContent.includes('Tiempo agotado: solicitar el control FTMS'),
-    'una escritura pendiente no bloquea ni envía Start');
-  ctx.onDisconnected();
-  ctx.setTimeout = immediateTimeout;
 
   // Las cuatro duraciones generan el calendario y filtran récords por separado.
   for (const m of [90, 120]) {
@@ -438,7 +397,7 @@ const kmText = () => els.kmReal.textContent;
   ctx.writes = [];
   vm.runInContext(`
     sendCommand = realSend; setSpeed = realSetSpeed;
-    hasControl = false; pendingControl = null;
+    hasControl = false;
     control = { writeValue: async b => writes.push(Array.from(b)) };
   `, ctx);
   await vm.runInContext('sendCommand([0x02, 0x1c, 0x02])', ctx);

@@ -619,6 +619,7 @@ function fmtKm(km) { return km.toFixed(2).replace('.', ','); }
 const $ = id => document.getElementById(id);
 let device = null;
 let control = null;
+let treadmillData = null;
 let hasControl = false;
 let running = false;
 let starting = false; // entre Start y el final de START_DELAY_MS
@@ -998,47 +999,32 @@ function toggleMute() {
 }
 
 // --- BLE ---
-async function withBleTimeout(operation, step) {
-  let timer;
-  try {
-    return await Promise.race([operation, new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Tiempo agotado: ' + step)), 5000);
-    })]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function connect() {
   if (!navigator.bluetooth) {
     setStatus('Web Bluetooth no disponible: usa Chrome Android por HTTPS', 'err');
     return;
   }
-  ensureAudio(); // gesto de usuario: desbloquea el sonido ya en la conexión
   $('connect').disabled = true;
   setStatus('Conectando…');
   try {
     device = await navigator.bluetooth.requestDevice({ filters: [{ services: [FTMS_SERVICE] }] });
     device.addEventListener('gattserverdisconnected', onDisconnected);
-    const server = await withBleTimeout(device.gatt.connect(), 'conexión Bluetooth');
-    const service = await withBleTimeout(server.getPrimaryService(FTMS_SERVICE), 'servicio FTMS');
-    setStatus('Preparando control de la cinta…');
-    const point = await withBleTimeout(service.getCharacteristic(CONTROL_POINT_CHAR), 'buscar el control FTMS');
-    await withBleTimeout(point.startNotifications(), 'activar las respuestas del control FTMS');
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(FTMS_SERVICE);
+    // Como en la versión del 14 de diciembre: descubrir Treadmill Data
+    // antes del Control Point, sin suscribirse durante la conexión.
+    const data = await service.getCharacteristic(TREADMILL_DATA_CHAR).catch(() => null);
+    const point = await service.getCharacteristic(CONTROL_POINT_CHAR);
+    await point.startNotifications();
     if (!device.gatt.connected) return;
     point.addEventListener('characteristicvaluechanged', onControlResponse);
     control = point;
+    treadmillData = data;
     setStatus('Conectada: ' + (device.name || 'cinta'), 'ok');
     $('connect').hidden = true;
     $('disconnect').hidden = false;
     $('start').disabled = false;
-    // La distancia real es opcional y no debe bloquear el botón Iniciar.
-    service.getCharacteristic(TREADMILL_DATA_CHAR).then(async tdata => {
-      if (control !== point) return;
-      await tdata.startNotifications();
-      if (control === point)
-        tdata.addEventListener('characteristicvaluechanged', onTreadmillData);
-    }).catch(() => {});
+    await sendCommand([0x00]); // tomar control
   } catch (e) {
     console.error(e);
     if (device) {
@@ -1047,7 +1033,7 @@ async function connect() {
       device = null;
     }
     onDisconnected();
-    setStatus('Error al conectar o preparar el control FTMS: ' + e.message, 'err');
+    setStatus('Error al conectar: ' + e.message, 'err');
   } finally {
     $('connect').disabled = false;
   }
@@ -1066,7 +1052,7 @@ function onDisconnected() {
   releaseWake();
   hasControl = false;
   control = null;
-  if (pendingControl) pendingControl('error');
+  treadmillData = null;
   realBase = null;
   realOffset = 0;
   realDist = 0;
@@ -1099,25 +1085,16 @@ function onDisconnected() {
   setStatus('Desconectada');
 }
 
-let pendingControl = null; // resolver del Request Control en curso
-
 function onControlResponse(e) {
   const v = e.target.value;
   if (v.byteLength >= 3 && v.getUint8(0) === 0x80) {
     const op = v.getUint8(1);
     const res = v.getUint8(2);
-    if (op === 0x00) {
-      hasControl = res === 0x01;
-      if (pendingControl) {
-        const resolve = pendingControl;
-        pendingControl = null;
-        resolve(hasControl ? 'ok' : 'rechazado');
-      }
-    }
     if (res !== 0x01) {
       hasControl = false; // si rechaza un comando, no tenemos el control
       setStatus('Comando rechazado (0x' + res.toString(16).padStart(2, '0') + ')', 'err');
     } else if (op === 0x00) {
+      hasControl = true;
       setStatus('Conectada: ' + (device?.name || 'cinta'), 'ok');
     }
   }
@@ -1151,43 +1128,16 @@ function onTreadmillData(e) {
   $('kmReal').textContent = fmtKm(realDist);
 }
 
-// Pide control y espera la respuesta (como mucho `ms`). Devuelve 'ok',
-// 'rechazado', 'error' o 'sin respuesta' (muchas cintas lo conceden sin notificar).
-async function requestControl(ms = 1200) {
-  if (!control) return 'error';
-  if (hasControl) return 'ok';
-  let done, timer;
-  const response = new Promise(resolve => {
-    done = resolve;
-  });
-  pendingControl = done;
-  try {
-    await withBleTimeout(control.writeValue(new Uint8Array([0x00])), 'solicitar el control FTMS');
-    timer = setTimeout(() => done('sin respuesta'), ms);
-    return await response;
-  } finally {
-    clearTimeout(timer);
-    if (pendingControl === done) pendingControl = null;
-  }
-}
-
 async function sendCommand(bytes, startAttempt) {
   const point = control;
   if (!point) return false;
   try {
-    // FTMS exige tener el control antes de cualquier procedimiento
-    if (bytes[0] !== 0x00) {
-      const state = await requestControl();
-      if (control !== point) return false;
-      if (state === 'rechazado') return false; // onControlResponse muestra el motivo
-      if (state === 'error') return false;
-      // sin respuesta: se asume concedido; un rechazo posterior lo corrige
-      if (state === 'sin respuesta') hasControl = true;
+    if (bytes[0] !== 0x00 && !hasControl) {
+      await point.writeValue(new Uint8Array([0x00]));
     }
+    if (control !== point) return false;
     if (startAttempt && starting !== startAttempt) return false;
-    const write = point.writeValue(new Uint8Array(bytes));
-    if (startAttempt) await withBleTimeout(write, 'enviar el arranque a la cinta');
-    else await write;
+    await point.writeValue(new Uint8Array(bytes));
     return true;
   } catch (e) {
     console.error('writeValue', e);
@@ -1198,10 +1148,20 @@ async function sendCommand(bytes, startAttempt) {
   }
 }
 
-function setSpeed(speed) {
+async function setSpeed(speed) {
   const v = Math.round(speed * 100);
   lastSpeedSent = Date.now();
-  return sendCommand([0x02, v & 0xff, (v >> 8) & 0xff]);
+  const point = control;
+  const sent = await sendCommand([0x02, v & 0xff, (v >> 8) & 0xff]);
+  if (sent && control === point && treadmillData) {
+    const data = treadmillData;
+    treadmillData = null;
+    // La medición opcional se activa después de escribir la primera velocidad.
+    data.startNotifications().then(() => {
+      if (control === point) data.addEventListener('characteristicvaluechanged', onTreadmillData);
+    }).catch(() => {});
+  }
+  return sent;
 }
 
 function machineStop() {
