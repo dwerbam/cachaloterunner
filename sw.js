@@ -1,5 +1,6 @@
-const CACHE = 'cachaloterunner-v2';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = 'cachaloterunner-v3';
+const SHELL = ['./', './index.html', './manifest.webmanifest',
+  './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'];
 
 self.addEventListener('install', e => {
   // add() por recurso: si falta uno, el service worker se instala igualmente

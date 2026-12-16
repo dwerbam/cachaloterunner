@@ -215,8 +215,10 @@ conectar) no cuentan como activos.
   - `id`/`start_url`/`scope`: `./`; `lang: "es"`.
   - `name`/`short_name`: cachaloterunner, `display: "standalone"`,
     `theme_color: #04121f`, `background_color: #04121f`, `orientation: portrait`.
-  - Iconos: 192×192 y 512×512 (PNG, en `icons/`). Chrome exige al menos uno de
-    192 px y usa el de 512 para la pantalla de arranque.
+  - Iconos (PNG, en `icons/`): `icon-192.png` y `icon-512.png` con
+    `purpose: "any"`, más `icon-maskable-512.png` con `purpose: "maskable"`
+    (ballena dentro del ~65 % central, para que no la recorte el sistema).
+    Chrome exige al menos uno de 192 px y usa el de 512 para la pantalla de arranque.
 - **`sw.js`:** cachea el shell (`./`, `index.html`, `manifest.webmanifest`,
   iconos) con `cache.add` individual —si un recurso falta, la instalación no
   falla—. Estrategia:
