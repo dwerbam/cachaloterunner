@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="manifest" href="manifest.webmanifest">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 <style>
   :root {
@@ -17,6 +18,8 @@
     --slow:#4fd1ff; --fast:#ff9d4d;
   }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  /* los botones tienen display propio: sin esto el atributo hidden no los oculta */
+  [hidden] { display:none !important; }
   html, body { margin:0; min-height:100%; }
   body {
     background:#04121f; color:var(--txt);
@@ -118,6 +121,12 @@
   .metric b { display:block; font-size:21px; font-weight:600; font-variant-numeric:tabular-nums; }
   .metric span { font-size:10.5px; color:var(--dim); letter-spacing:.6px; text-transform:uppercase; }
 
+  .dists { width:100%; display:flex; gap:8px; margin-top:8px; }
+  .dists > div { flex:1; text-align:center; padding:6px 4px; border-radius:12px; background:rgba(255,255,255,.035);
+    border:1px solid rgba(140,220,255,.08); font-size:12.5px; color:var(--dim); }
+  .dists b { display:block; font-size:19px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--txt); }
+  body.paused .dists > div { border-color:var(--slow); background:rgba(79,209,255,.08); }
+  body.paused .dists b { color:#6ee7b7; }
   .actions { display:flex; gap:8px; width:100%; }
   .actions > * { flex:1; }
   .actions button { min-height:56px; font-size:16px; border-radius:14px; }
@@ -191,23 +200,24 @@
         <div class="metric"><b id="left">00:00</b><span>restante</span></div>
         <div class="metric"><b id="cycles">0/0</b><span>tramo</span></div>
       </div>
+      <div class="dists">
+        <div><b id="kmEst">0,00</b>km estimados</div>
+        <div id="kmRealWrap" hidden><b id="kmReal">0,00</b>km cinta</div>
+      </div>
     </div>
-    <!-- FIX #3: botón "stop" faltante -->
     <div class="actions">
       <button id="start" class="go" disabled>
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>
         Iniciar
       </button>
-      <div class="row">
-        <button id="pause" class="stop" disabled>
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19h4V5H6v14zm8-14V5h4v14h-4V5z"/></svg>
-          Pausar
-        </button>
-        <button id="stop" class="stop" disabled>
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-          Detener
-        </button>
-      </div>
+      <button id="pause" hidden>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19h4V5H6v14zm8-14V5h4v14h-4V5z"/></svg>
+        Pausar
+      </button>
+      <button id="stop" class="stop" hidden>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+        Detener
+      </button>
     </div>
   </div>
 </main>
@@ -249,11 +259,25 @@ function phaseAt(schedule, elapsed) {
   return null;
 }
 
+// km acumulados según el plan ejecutado hasta `elapsed`
+function distAt(schedule, elapsed) {
+  let t = elapsed, km = 0;
+  for (const b of schedule) {
+    const d = Math.min(b.seconds, Math.max(0, t));
+    km += b.speed * d / 3600;
+    t -= b.seconds;
+    if (t <= 0) break;
+  }
+  return km;
+}
+
 function fmt(totalSeconds) {
   const s = Math.max(0, Math.ceil(totalSeconds));
   const m = Math.floor(s / 60);
   return String(m).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
 }
+
+function fmtKm(km) { return km.toFixed(2).replace('.', ','); }
 
 // --- estado ---
 const $ = id => document.getElementById(id);
@@ -261,6 +285,7 @@ let device = null;
 let control = null;
 let hasControl = false;
 let running = false;
+let starting = false; // entre Start y el final de START_DELAY_MS
 let schedule = [];
 let totalSeconds = 0;
 let runStart = 0;
@@ -270,9 +295,18 @@ let timer = null;
 let wakeLock = null;
 let minutes = 30;
 
-// FIX #4: variables para pausar/reanudar correctamente
-let pausedElapsed = 0;   // segundos transcurridos al pausar
+// pausa
+let pausedElapsed = 0;
 let isPaused = false;
+
+// distancia leída de la cinta (Treadmill Data 0x2ACD)
+let realBase = null;  // lectura de la cinta al arrancar o reanudar
+let realOffset = 0;   // km de la cinta acumulados antes de la última pausa
+let realDist = 0;     // km de la cinta desde el inicio del plan (no crece en pausa)
+let lastRawKm = 0;    // última distancia total notificada por la cinta
+
+// audio: un único contexto, creado/resumido en el click de Iniciar
+let audioCtx = null;
 
 function setStatus(msg, cls = '') {
   const el = $('status');
@@ -282,6 +316,33 @@ function setStatus(msg, cls = '') {
 
 function animate(el, fromVars, toVars) {
   if (window.gsap && !matchMedia('(prefers-reduced-motion: reduce)').matches) gsap.fromTo(el, fromVars, toVars);
+}
+
+// --- audio ---
+// Un solo AudioContext (Chrome limita cuántos se pueden crear) y se reanuda
+// dentro del gesto de usuario, que es lo que exige la política de autoplay.
+function ensureAudio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch (e) { audioCtx = null; }
+}
+
+function beep(freq) {
+  try {
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(now + 0.5);
+  } catch (e) { /* audio no disponible: no rompe el entrenamiento */ }
 }
 
 // --- BLE ---
@@ -296,8 +357,10 @@ async function connect() {
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(FTMS_SERVICE);
     try {
-      await service.getCharacteristic(TREADMILL_DATA_CHAR);
-    } catch (e) { /* cinta sin datos */ }
+      const tdata = await service.getCharacteristic(TREADMILL_DATA_CHAR);
+      await tdata.startNotifications();
+      tdata.addEventListener('characteristicvaluechanged', onTreadmillData);
+    } catch (e) { /* cinta sin datos: solo distancia estimada */ }
     control = await service.getCharacteristic(CONTROL_POINT_CHAR);
     await control.startNotifications();
     control.addEventListener('characteristicvaluechanged', onControlResponse);
@@ -319,49 +382,117 @@ function disconnect() {
 
 function onDisconnected() {
   running = false;
+  starting = false;
   isPaused = false;
-  pausedElapsed = 0;
-  clearInterval(timer);
-  timer = null;
+  stopTimer();
   releaseWake();
   hasControl = false;
   control = null;
-  document.body.classList.remove('running', 'fast');
+  pendingControl = null;
+  realBase = null;
+  realOffset = 0;
+  realDist = 0;
+  lastRawKm = 0;
+  document.body.classList.remove('running', 'fast', 'paused');
   $('connect').hidden = false;
   $('disconnect').hidden = true;
+  $('start').hidden = false;
   $('start').disabled = true;
-  // FIX #3: ahora sí existe el botón stop
-  $('stop').disabled = true;
-  $('pause').disabled = true;
+  setStartLabel('Iniciar');
+  $('pause').hidden = true;
+  $('stop').hidden = true;
+  $('dial').style.setProperty('--p', 0);
+  $('dial').style.setProperty('--ring', 'var(--slow)');
+  $('speed').innerHTML = '--<small>km/h</small>';
+  $('kmEst').textContent = fmtKm(0);
+  $('kmReal').textContent = fmtKm(0);
+  $('kmRealWrap').hidden = true;
+  $('totalBar').style.transform = 'scaleX(0)';
+  $('left').textContent = '00:00';
+  $('cycles').textContent = '0/0';
+  if (schedule.length) $('delta').textContent = 'Entrenamiento interrumpido';
   setStatus('Desconectada');
-  if (schedule.length && lastSpeedIdx >= 0) $('delta').textContent = 'Entrenamiento interrumpido';
 }
+
+let pendingControl = null; // resolver del Request Control en curso
 
 function onControlResponse(e) {
   const v = e.target.value;
   if (v.byteLength >= 3 && v.getUint8(0) === 0x80) {
     const op = v.getUint8(1);
     const res = v.getUint8(2);
-    if (op === 0x00 && res === 0x01) {
-      hasControl = true;
+    if (op === 0x00 && pendingControl) {
+      const resolve = pendingControl;
+      pendingControl = null;
+      hasControl = res === 0x01;
+      resolve(hasControl ? 'ok' : 'rechazado');
+    }
+    if (res !== 0x01) {
+      hasControl = false; // si rechaza un comando, no tenemos el control
+      setStatus('Comando rechazado (0x' + res.toString(16).padStart(2, '0') + ')', 'err');
+    } else if (op === 0x00) {
       setStatus('Conectada: ' + (device?.name || 'cinta'), 'ok');
-    } else if (res !== 0x01) {
-      setStatus('Comando rechazado (0x' + res.toString(16) + ')', 'err');
     }
   }
+}
+
+// Treadmill Data (0x2ACD). Primer campo: Flags uint16 LE. El bit 0 ("More Data")
+// es invertido: si vale 0, la velocidad instantánea está presente. El bit 1
+// indica velocidad media y el bit 2 distancia total (uint24 LE, en metros).
+// El offset de la distancia depende de los bits, no es fijo.
+function treadmillDistanceKm(v) {
+  if (v.byteLength < 2) return null;
+  const flags = v.getUint16(0, true);
+  let off = 2;                              // Flags
+  if (!(flags & 0x0001)) off += 2;          // Instantaneous Speed
+  if (flags & 0x0002) off += 2;             // Average Speed
+  if (!(flags & 0x0004) || v.byteLength < off + 3) return null;
+  const metres = v.getUint8(off) | (v.getUint8(off + 1) << 8) | (v.getUint8(off + 2) << 16);
+  return metres / 1000;
+}
+
+function onTreadmillData(e) {
+  const km = treadmillDistanceKm(e.target.value);
+  if (km === null) return;
+  lastRawKm = km;
+  // en pausa (o antes de arrancar) no se acumula: la cinta sigue andando
+  if (!running && !starting) return;
+  // primera lectura tras Start/Reanudar, o la cinta reinició su contador
+  if (realBase === null || km < realBase) realBase = km;
+  realDist = realOffset + Math.max(0, km - realBase);
+  $('kmRealWrap').hidden = false;
+  $('kmReal').textContent = fmtKm(realDist);
+}
+
+// Pide control y espera la respuesta (como mucho `ms`). Devuelve 'ok',
+// 'rechazado' o 'sin respuesta' (muchas cintas lo conceden sin notificar).
+function requestControl(ms = 1200) {
+  if (!control) return Promise.resolve('sin respuesta');
+  if (hasControl) return Promise.resolve('ok');
+  return new Promise(resolve => {
+    let t;
+    const done = state => { clearTimeout(t); if (pendingControl === done) pendingControl = null; resolve(state); };
+    t = setTimeout(() => done('sin respuesta'), ms);
+    pendingControl = done;
+    control.writeValue(new Uint8Array([0x00])).catch(() => done('sin respuesta'));
+  });
 }
 
 async function sendCommand(bytes) {
   if (!control) return false;
   try {
-    if (bytes[0] !== 0x00 && !hasControl) {
-      await control.writeValue(new Uint8Array([0x00]));
+    // FTMS exige tener el control antes de cualquier procedimiento
+    if (bytes[0] !== 0x00) {
+      const state = await requestControl();
+      if (state === 'rechazado') throw new Error('control rechazado');
+      // sin respuesta: se asume concedido; un rechazo posterior lo corrige
+      if (state === 'sin respuesta') hasControl = true;
     }
     await control.writeValue(new Uint8Array(bytes));
     return true;
   } catch (e) {
     console.error('writeValue', e);
-    setStatus('Error enviando comando: ' + e.message, 'err');
+    if (control) setStatus('Error enviando comando: ' + e.message, 'err');
     hasControl = false;
     return false;
   }
@@ -378,16 +509,27 @@ function machineStop() {
 }
 
 // --- entrenamiento ---
+function setStartLabel(txt) {
+  $('start').innerHTML = $('start').dataset.icon + txt;
+}
+
 async function start() {
   if (!control) return;
+  ensureAudio(); // dentro del gesto de usuario
 
-  // FIX #4: si está pausado, reanudar en vez de empezar de cero
+  // reanudar desde pausa
   if (isPaused) {
     running = true;
     isPaused = false;
     document.body.classList.add('running');
-    $('start').disabled = true;
-    $('pause').disabled = false;
+    document.body.classList.remove('paused');
+    setStartLabel('Iniciar');
+    $('start').hidden = true;
+    $('stop').hidden = true;
+    $('pause').hidden = false;
+    realBase = null; // re-basar la distancia de la cinta al reanudar
+    runStart = Date.now();
+    $('delta').textContent = 'Reanudando...';
     tick();
     timer = setInterval(tick, 250);
     return;
@@ -398,26 +540,37 @@ async function start() {
   lastSpeedIdx = -1;
   pausedElapsed = 0;
   isPaused = false;
+  realBase = null;
+  realOffset = 0;
+  realDist = 0;
+  lastRawKm = 0;
 
   $('cycles').textContent = '0/' + schedule.length;
   $('speed').innerHTML = '--<small>km/h</small>';
+  $('kmEst').textContent = fmtKm(0);
+  $('kmRealWrap').hidden = true;
   $('left').textContent = fmt(totalSeconds);
   $('delta').textContent = 'Arrancando cinta...';
   $('totalBar').style.transform = 'scaleX(0)';
   $('dial').style.setProperty('--p', 0);
-  $('start').disabled = true;
-  $('pause').disabled = false;
-  // FIX #3: habilitar stop
-  $('stop').disabled = false;
+  setStartLabel('Iniciar');
+  $('start').hidden = true;
+  $('pause').hidden = true;
+  $('stop').hidden = false; // durante el arranque, Detener cancela
   $('m30').disabled = true;
   $('m60').disabled = true;
 
-  if (!await sendCommand([0x07])) return stop(); // Start Speed Increase or Decrease? No — this is Set Target Speed? Actually 0x07 doesn't exist in FTMS standard. Let me check...
+  starting = true;
+  if (!await sendCommand([0x07])) { starting = false; return stopSession('Detenido'); } // Start or Resume
   await keepAwake();
   await new Promise(r => setTimeout(r, START_DELAY_MS));
-  if (!control) return stop();
+  if (!starting) return;                        // cancelado con Detener
+  starting = false;
+  if (!control) return stopSession('Detenido');
 
   running = true;
+  $('stop').hidden = true;
+  $('pause').hidden = false;
   document.body.classList.add('running');
   runStart = Date.now();
   tick();
@@ -431,17 +584,24 @@ function stopTimer() {
 
 function finish() {
   running = false;
+  starting = false;
   stopTimer();
   releaseWake();
   if (control) machineStop();
-  document.body.classList.remove('running', 'fast');
+  document.body.classList.remove('running', 'fast', 'paused');
   $('speed').innerHTML = '--<small>km/h</small>';
   $('dial').style.setProperty('--p', 0);
-  $('delta').textContent = '¡Completado!';
+  const est = distAt(schedule, totalSeconds);
+  $('kmEst').textContent = fmtKm(est);
+  $('delta').textContent = '¡Completado! · ' + fmtKm(est) + ' km estimados' +
+    (realBase !== null ? ' · ' + fmtKm(realDist) + ' km cinta' : '');
   $('left').textContent = '00:00';
+  $('totalBar').style.transform = 'scaleX(1)';
+  setStartLabel('Iniciar');
+  $('start').hidden = false;
   $('start').disabled = !control;
-  $('pause').disabled = true;
-  $('stop').disabled = true;
+  $('pause').hidden = true;
+  $('stop').hidden = true;
   $('m30').disabled = false;
   $('m60').disabled = false;
 }
@@ -456,26 +616,10 @@ function tick() {
     lastSpeedIdx = phase.i;
     setSpeed(phase.speed);
 
-    // beep de cambio de tramo
-    try {
-      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(phase.speed >= 8 ? 660 : 440, audioCtx.currentTime);
-      gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.5);
-    } catch (e) { /* audio no disponible */ }
+    beep(phase.speed >= 8 ? 660 : 440); // cambio de tramo
 
-    // FIX #1: llave faltante — era 'var(--slow') sin cerrar
     $('dial').style.setProperty('--ring', phase.speed >= 8 ? 'var(--fast)' : 'var(--slow)');
     $('dial').style.setProperty('--p', 0);
-
-    // FIX #2: classList.toggle, no toggle directo
     document.body.classList.toggle('fast', phase.speed >= 8);
 
     animate('#speed', { scale: 1.18 }, { scale: 1, duration: 0.55, ease: 'back.out(2.2)' });
@@ -491,57 +635,58 @@ function tick() {
   $('delta').textContent = 'Tramo ' + (phase.i + 1) + '/' + schedule.length + ' · cambia en ' + fmt(phase.remaining);
   $('left').textContent = fmt(totalSeconds - elapsed);
   $('cycles').textContent = (phase.i + 1) + '/' + schedule.length;
+  $('kmEst').textContent = fmtKm(distAt(schedule, elapsed));
   $('totalBar').style.transform = 'scaleX(' + Math.min(1, elapsed / totalSeconds) + ')';
 }
 
-async function pause() {
+function pause() {
   if (!running) return;
-  // FIX #4: guardar tiempo transcurrido para poder reanudar
   pausedElapsed += (Date.now() - runStart) / 1000;
   stopTimer();
   running = false;
   isPaused = true;
+  realOffset = realDist; // congelar la distancia de la cinta durante la pausa
   document.body.classList.remove('running');
-  $('pause').disabled = true;
-  $('start').disabled = false;
-  $('delta').textContent = 'Pausado';
+  document.body.classList.add('paused');
+  setStartLabel('Reanudar');
+  $('start').hidden = false;
+  $('pause').hidden = true;
+  $('stop').hidden = false;
+  const km = distAt(schedule, pausedElapsed);
+  $('delta').textContent = 'Pausado · ' + fmtKm(km) + ' km estimados' +
+    (realBase !== null ? ' · ' + fmtKm(realDist) + ' km cinta' : '');
 }
 
-function reset() {
+// Detener = reset completo: para la cinta y limpia todo
+function stopSession(msg = 'Detenido') {
   stopTimer();
   if (control) machineStop();
   running = false;
+  starting = false;
   isPaused = false;
   pausedElapsed = 0;
+  lastSpeedIdx = -1;
+  realBase = null;
+  realOffset = 0;
+  realDist = 0;
+  lastRawKm = 0;
   releaseWake();
-  document.body.classList.remove('running', 'fast');
+  document.body.classList.remove('running', 'fast', 'paused');
   $('speed').innerHTML = '--<small>km/h</small>';
   $('dial').style.setProperty('--p', 0);
+  $('dial').style.setProperty('--ring', 'var(--slow)');
   $('left').textContent = '00:00';
-  $('delta').textContent = 'Reiniciado';
+  $('cycles').textContent = '0/0';
+  $('kmEst').textContent = fmtKm(0);
+  $('kmReal').textContent = fmtKm(0);
+  $('kmRealWrap').hidden = true;
+  $('totalBar').style.transform = 'scaleX(0)';
+  $('delta').textContent = msg;
+  setStartLabel('Iniciar');
+  $('start').hidden = false;
   $('start').disabled = !control;
-  // FIX #5: deshabilitar también pause y stop
-  $('pause').disabled = true;
-  $('stop').disabled = true;
-  $('m30').disabled = false;
-  $('m60').disabled = false;
-}
-
-function stop() {
-  stopTimer();
-  running = false;
-  isPaused = false;
-  pausedElapsed = 0;
-  releaseWake();
-  if (control) machineStop();
-  document.body.classList.remove('running', 'fast');
-  $('speed').innerHTML = '--<small>km/h</small>';
-  $('dial').style.setProperty('--p', 0);
-  $('left').textContent = '00:00';
-  $('delta').textContent = 'Detenido';
-  $('start').disabled = !control;
-  $('pause').disabled = true;
-  $('stop').disabled = true;
+  $('pause').hidden = true;
+  $('stop').hidden = true;
   $('m30').disabled = false;
   $('m60').disabled = false;
 }
@@ -555,15 +700,16 @@ function releaseWake() {
   wakeLock = null;
 }
 document.addEventListener('visibilitychange', () => {
-  if (running && document.visibilityState === 'visible' && !wakeLock) keepAwake();
+  if ((running || isPaused) && document.visibilityState === 'visible' && !wakeLock) keepAwake();
 });
 
 // --- UI ---
+$('start').dataset.icon = $('start').querySelector('svg').outerHTML; // solo el icono, sin el texto
 $('connect').onclick = connect;
 $('disconnect').onclick = disconnect;
 $('start').onclick = start;
 $('pause').onclick = pause;
-$('stop').onclick = stop;
+$('stop').onclick = () => stopSession('Reiniciado');
 $('m30').onclick = () => selectMinutes(30);
 $('m60').onclick = () => selectMinutes(60);
 
@@ -571,6 +717,11 @@ function selectMinutes(m) {
   minutes = m;
   $('m30').classList.toggle('on', m === 30);
   $('m60').classList.toggle('on', m === 60);
+}
+
+// --- PWA ---
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
 // --- self-check ---
@@ -586,13 +737,37 @@ function selfCheck() {
     if (a.i !== 0 || a.speed !== 5.4 || Math.abs(a.remaining - 0.5) > 1e-9) throw new Error('fase a');
     if (phaseAt(s, 120).speed !== 8.6) throw new Error('fase b');
     if (phaseAt(s, m * 60) !== null) throw new Error('fase fin');
+    // distancia total esperada: ciclos de (5.4*2min + 8.6*1min)
+    const expected = cycles * (5.4 * 120 + 8.6 * 60) / 3600;
+    if (Math.abs(distAt(s, m * 60) - expected) > 1e-9) throw new Error('distancia ' + m);
   }
   const odd = buildSchedule(2.5);
   if (odd.length !== 2 || odd[1].seconds !== 30) throw new Error('parcial');
+  const dOdd = distAt(odd, 150);
+  const dOddExpected = (5.4 * 120 + 8.6 * 30) / 3600; // ≈ 0,252 km
+  if (Math.abs(dOdd - dOddExpected) > 1e-9) throw new Error('distancia parcial');
+  if (distAt(odd, -5) !== 0 || Math.abs(distAt(odd, 999) - dOddExpected) > 1e-9) throw new Error('distancia bordes');
+
+  // Treadmill Data (0x2ACD): flags + campos opcionales, distancia en metros
+  const dv = a => new DataView(new Uint8Array(a).buffer);
+  // flags 0x040C (speed + distancia + inclinación + tiempo) -> ejemplo del SIG: 1234 m
+  const sig = dv([0x0C,0x04, 0x1A,0x04, 0xD2,0x04,0x00, 0x0F,0x00, 0x09,0x00, 0x58,0x02]);
+  if (Math.abs(treadmillDistanceKm(sig) - 1.234) > 1e-9) throw new Error('treadmill distancia');
+  // flags 0x0006: speed + velocidad media + distancia (offset 6)
+  if (Math.abs(treadmillDistanceKm(dv([0x06,0x00, 0x1A,0x04, 0x1A,0x04, 0xD2,0x04,0x00])) - 1.234) > 1e-9)
+    throw new Error('treadmill distancia con velocidad media');
+  // flags 0x0005: sin velocidad instantánea (More Data), distancia en offset 2
+  if (Math.abs(treadmillDistanceKm(dv([0x05,0x00, 0xD2,0x04,0x00])) - 1.234) > 1e-9)
+    throw new Error('treadmill more data');
+  // flags 0x0000: sin distancia
+  if (treadmillDistanceKm(dv([0x00,0x00, 0x1A,0x04])) !== null) throw new Error('treadmill sin distancia');
+  // paquete truncado
+  if (treadmillDistanceKm(dv([0x04,0x00, 0x1A,0x04, 0xD2])) !== null) throw new Error('treadmill truncado');
   return true;
 }
 selfCheck();
 console.log('cachaloterunner selfcheck ok');
 </script>
+
 </body>
 </html>

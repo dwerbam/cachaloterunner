@@ -1,0 +1,280 @@
+# cachaloterunner — Especificaciones
+
+**Versión del documento:** 2026-12-16 (rev. 3) · **Repositorio:** dwerbam/cachaloterunner
+**Naturaleza:** aplicación web de una sola página (SPA sin build), `index.html` autocontenido
+(HTML + CSS + un bloque `<script>` inline).
+**Despliegue:** GitHub Pages (HTTPS) + PWA instalable en Android.
+
+## 1. Propósito
+
+Entrenamiento por intervalos para cinta de correr, controlado por Bluetooth LE
+estándar (FTMS) desde el navegador. El usuario abre la app (o la instala como PWA),
+conecta la cinta y lanza una sesión de 30 o 60 minutos con alternancia de velocidad;
+la app envía los comandos de control y muestra el estado en pantalla grande.
+
+## 2. Alcance / fuera de alcance
+
+**Dentro:**
+- Conexión BLE a cualquier cinta que exponga el servicio FTMS (0x1826).
+- Programa de intervalos de velocidad fija, sin inclinación, sin HR.
+- Cronómetro, progreso por tramo y barra total, distancia estimada y distancia
+  leída de la cinta, pantalla encendida.
+- Pausa con lectura de km recorridos; Detener = reinicio completo.
+- PWA instalable en Android (manifest + service worker).
+
+**Fuera:**
+- Persistencia de datos (sin localStorage, sin backend, sin analytics).
+- Personalización del programa desde la UI (se edita `PROGRAM` en el código).
+- Soporte de inclinación, resistencia, frecuencia cardíaca, unidades millas.
+- Parada automática de la cinta al pausar (la pausa no envía `Stop`; ver RF-8).
+
+## 3. Requerimientos funcionales
+
+| ID | Requisito |
+|----|-----------|
+| RF-1 | Seleccionar duración total: 30 min (10 ciclos) o 60 min (20 ciclos). |
+| RF-2 | Conexión BLE: diálogo de selección filtrado por servicio `0x1826`, conexión GATT, suscripción a notificaciones del Control Point **y de Treadmill Data (si la cinta la expone)**, y petición de control (`Request Control`). |
+| RF-3 | Programa por defecto: 5.4 km/h × 2 min alternado con 8.6 km/h × 1 min, repitiendo hasta agotar el tiempo. El último bloque se recorta para completar exactamente la duración. |
+| RF-4 | Envío de velocidad objetivo en cada cambio de tramo y reenvío periódico cada `REASSERT_MS` (15 s) por si la cinta pierde el objetivo. |
+| RF-5 | Retraso inicial `START_DELAY_MS` (1.5 s): tras enviar Start, la cinta arranca antes de que comience el cronómetro del tramo 1. Durante ese lapso el estado es "Arrancando" y **Detener cancela** el arranque. |
+| RF-6 | Pantalla: velocidad objetivo en km/h, tiempo restante del tramo ("cambia en MM:SS"), tiempo restante total, contador de tramo (n/N), anillo de progreso del tramo actual y barra de progreso total. |
+| RF-7 | Señal auditiva en cada cambio de tramo: beep de 0.5 s (440 Hz lento / 660 Hz rápido) vía Web Audio, tolerante a fallos. Se usa **un único `AudioContext`**, creado y reanudado en el click de "Iniciar" (la política de autoplay exige un gesto de usuario); nunca se crea uno por tramo. |
+| RF-8 | **Pausa:** detiene el cronómetro y congela el progreso del entrenamiento **sin enviar Stop a la cinta** (la cinta sigue a la velocidad actual). Congela también las dos distancias mostradas. Muestra en pantalla el **total de km recorridos hasta el momento** (estimada y real). El botón de acción pasa a ser **Reanudar**. |
+| RF-9 | **Distancia, doble fuente:** (a) **estimada**, calculada en cada tick como la integral del plan hasta `elapsed` (`distAt(schedule, elapsed)`, no se acumula por delta, no acumula deriva); (b) **real**, leída de la cinta vía Treadmill Data (`0x2ACD`) como diferencia desde la primera lectura tomada tras Start/Reanudar. La UI muestra ambas; la real permanece oculta hasta la primera notificación. Ambas se reinician a 0 al iniciar, resetear o desconectar. |
+| RF-10 | **Detener = reset:** el botón **Detener** solo existe en pausa y durante el arranque (donde cancela). Al pulsarlo se envía `Stop` a la cinta, se limpian cronómetro, distancias y estado, y vuelve a estado de inicio (listo para una nueva sesión). No hay Detener mientras corre: primero se pausa; desde pausa, Detener es la única salida. |
+| RF-11 | **Botones minimizados** — como máximo 3 controles activos (conexión + duración + acción) y un solo botón de acción principal, salvo en pausa (Reanudar + Detener). Ver §6. |
+| RF-12 | **PWA instalable en Android:** `manifest.webmanifest` + service worker; al abrir en Chrome Android aparece la opción "Instalar app" y se ejecuta en ventana standalone con tema propio. Ver §8-bis. |
+| RF-13 | Wake lock de pantalla mientras hay sesión activa (corriendo **o en pausa**); se re-solicita si la pestaña vuelve a ser visible. Se libera al terminar, resetear o desconectar. |
+| RF-14 | Desconexión inesperada: reset de estado (incluidas las distancias), mensaje "Entrenamiento interrumpido", botones deshabilitados hasta reconectar. |
+| RF-15 | Auto-verificación (`selfCheck`) al cargar: valida la construcción del calendario (30/60 min, bloques, bordes de fase, duración parcial 2.5 min), el cálculo de distancia y el parseo de Treadmill Data. Lanza error si falla. |
+| RF-16 | **Orden de comandos:** antes de cualquier procedimiento se asegura el control. Si `hasControl` es falso se escribe `Request Control` y se espera su respuesta hasta 1.2 s; si la cinta no contesta se sigue adelante (muchas conceden el control sin notificar). Cualquier respuesta con `result ≠ 0x01` marca `hasControl = false` para reintentar en el siguiente comando. |
+
+## 4. Protocolo BLE (FTMS)
+
+- **Servicio:** Fitness Machine Service `0x1826`.
+- **Características:**
+  - Control Point `0x2AD9` — escritura + notificaciones (la app no la lee).
+  - Treadmill Data `0x2ACD` — notificaciones con el estado de la cinta. Si existe se
+    suscribe; si no, solo se muestra la distancia estimada.
+
+### 4.1 Treadmill Data (`0x2ACD`)
+
+No hay opcodes ni paquetes "More Treadmill Data": el primer campo son **Flags**
+(uint16 little-endian) y el resto de campos es opcional según sus bits. La
+distancia total es un `uint24` **en metros**, y su offset depende de qué otros
+campos estén presentes.
+
+| Offset | Campo | Tipo | Presente si |
+|--------|-------|------|-------------|
+| 0 | Flags | `uint16` LE | siempre |
+| 2 | Instantaneous Speed (0.01 km/h) | `uint16` | **bit 0 = 0** (lógica invertida, "More Data") |
+| después | Average Speed (0.01 km/h) | `uint16` | bit 1 = 1 |
+| después | Total Distance (metros) | `uint24` LE | bit 2 = 1 |
+| después | Inclination (0.1 %), Ramp Angle (0.1°) | `sint16` ×2 | bit 3 = 1 |
+| después | Elevation Gain +/− (m) | `uint16` ×2 | bit 4 = 1 |
+| … | Pace, energía, FC, tiempo, fuerza/potencia | varios | bits 5–12 |
+
+Ejemplo del SIG: `0C 04 1A 04 D2 04 00 0F 00 09 00 58 02` → flags `0x040C`,
+velocidad 10.50 km/h (offset 2) y distancia 1234 m (offset 4).
+
+El parseo implementado (`treadmillDistanceKm`) recorre los bits en vez de usar un
+offset fijo:
+
+```js
+const flags = v.getUint16(0, true);
+let off = 2;
+if (!(flags & 0x0001)) off += 2;   // Instantaneous Speed
+if (flags & 0x0002) off += 2;      // Average Speed
+if (!(flags & 0x0004) || v.byteLength < off + 3) return null;
+const metres = v.getUint8(off) | (v.getUint8(off + 1) << 8) | (v.getUint8(off + 2) << 16);
+```
+
+La primera lectura tras Start (o tras Reanudar) se guarda como base; la distancia
+real mostrada es `base` → lectura actual, sumada a lo acumulado antes de la
+última pausa. Si la cinta reinicia su contador a mitad de sesión (lectura menor
+que la base), se re-basa en vez de mostrar valores negativos.
+
+### 4.2 Comandos escritos (Control Point)
+
+| Comando | Bytes | Notas |
+|---------|-------|-------|
+| Request Control | `00` | Al conectar y antes de cualquier otro comando si se perdió el control. |
+| Set Target Speed | `02` `lo` `hi` | Velocidad en 0.01 km/h (p. ej. 5.4 → 540 = `1C 02`). |
+| Start or Resume | `07` | Al iniciar la sesión. |
+| Stop | `08` `01` | En finish (sesión completada), en Detener y al cancelar el arranque. La pausa **no** lo envía. |
+
+`0x07` es *Start or Resume* y `0x08` es *Stop* según el estándar FTMS; el
+parámetro `0x01` de Stop significa "stop" (no "pause").
+
+### 4.3 Respuestas y recuperación
+
+- Respuesta: `80 <op> <result>`; `result 0x01` = success.
+- `op 0x00, res 0x01` marca el control obtenido (`hasControl`).
+- Cualquier `result ≠ 0x01` muestra "Comando rechazado (0xNN)" y pone
+  `hasControl = false`.
+- Si un `writeValue` falla se invalida el control y se reporta error.
+- Las notificaciones de Treadmill Data se ignoran si el paquete está truncado o
+  no trae el bit de distancia.
+
+## 5. Modelo de estado
+
+Variables principales:
+
+- `device`, `control`, `hasControl` — conexión y controlador BLE.
+- `pendingControl` — callback que espera la respuesta de `Request Control`.
+- `minutes` — 30 o 60 (selección de UI).
+- `schedule` — lista de `{ speed, seconds }` construida por `buildSchedule()`.
+- `totalSeconds`, `runStart`, `pausedElapsed`, `isPaused` — tiempo de sesión.
+- `running`, `starting`, `timer` (intervalo de 250 ms), `lastSpeedIdx`, `lastSpeedSent`.
+- `realBase` — lectura de la cinta tomada al arrancar/reanudar.
+- `realOffset` — km de la cinta congelados en la última pausa.
+- `realDist` — km de la cinta desde el inicio del plan (no crece en pausa).
+- `lastRawKm` — última distancia total notificada por la cinta.
+- `audioCtx`, `wakeLock`.
+
+La distancia estimada no tiene variable propia: se calcula con
+`distAt(schedule, elapsed)` (integral del plan, sin acumulación por tick).
+
+Máquina de estados (implícita en la UI):
+
+```
+Sin conexión ──Conectar──► Conectado
+Conectado ──Iniciar──► Arrancando (envía Start, espera START_DELAY_MS)
+Arrancando ──(fin de la espera)──► Corriendo
+Arrancando ──Detener──► Detenido (reset y vuelve a Conectado)
+Corriendo ──Pausar──► Pausado (no envía nada a la cinta)
+Pausado ──Reanudar──► Corriendo
+Pausado ──Detener──► Detenido (envía Stop, limpia todo)
+Corriendo ──(elapsed ≥ total)──► Finalizado (envía Stop)
+cualquier estado ──desconexión BLE──► Sin conexión (reset, "Entrenamiento interrumpido")
+```
+
+El `tick()` cada 250 ms:
+1. Calcula `elapsed = pausedElapsed + (Date.now() - runStart)/1000`.
+2. `phaseAt()` devuelve el tramo activo y su tiempo restante; si `elapsed ≥ total` → `finish()`.
+3. Si cambió de tramo: `setSpeed()`, beep, color del anillo (azul lento / naranja rápido), animaciones GSAP.
+4. Si no cambió pero pasaron `REASSERT_MS`: reenvía velocidad.
+5. Actualiza anillo (`--p` = % del tramo), texto de velocidad, delta, tiempo restante total, contador de tramo, distancia estimada y barra total.
+
+La distancia real se actualiza por notificación BLE, no en el tick: se ignora
+mientras no hay sesión activa (pausa incluida), y al pausar se fija `realOffset`
+con el valor alcanzado.
+
+## 6. Interfaz de usuario y botones (minimizados)
+
+**Regla:** como máximo 3 controles activos (conexión + duración + acción) y, salvo
+en pausa, un único botón de acción. Los botones deshabilitados (Iniciar antes de
+conectar) no cuentan como activos.
+
+| Estado | Botones visibles |
+|--------|------------------|
+| Sin conexión | **Conectar** + segmento 30/60 (seleccionable antes de conectar) + Iniciar deshabilitado |
+| Conectado, idle / finalizado / reseteado | **Iniciar** + segmento de duración + Desconectar |
+| Arrancando (1.5 s) | **Detener** (cancela y vuelve a idle) + Desconectar |
+| Corriendo | **Pausar** + Desconectar (segmento deshabilitado, no oculto) |
+| Pausado | **Reanudar** + **Detener** + Desconectar (segmento deshabilitado; destacan los km estimados y reales) |
+
+- **No existe Detener mientras corre:** la única interrupción durante el
+  entrenamiento es Pausar; Detener aparece solo en pausa (o en el arranque) y hace
+  reset completo (envía `Stop`, limpia cronómetro/km/estado).
+- Sesión completada (`finish`): envía `Stop`, muestra "¡Completado!" con la
+  distancia estimada y la real si existe, y deja visible **Iniciar**.
+- Tema oscuro oceánico ("cachalote"): fondo degradado, ballena SVG, olas animadas, burbujas. Fuente Sora.
+- Tarjeta de conexión: estado (`status`), botón Conectar/Desconectar. Desconectar
+  está visible siempre que haya conexión, **también en pausa**.
+- Todos los botones ocultables usan el atributo `hidden`, y el CSS incluye
+  `[hidden] { display:none !important }` para que ese atributo gane al
+  `display:inline-flex` de los botones.
+- Dial circular con velocidad objetivo, trazo cónico como progreso de tramo.
+- **Distancias:** se muestran ambas — `km estimados` (plan × tiempo) y `km cinta`
+  (real, solo si la cinta envía `0x2ACD`). No se comparan ni se corrige una con la
+  otra: cada una informa de lo que mide.
+- Diseño móvil-first (máx. 420 px), respeta `prefers-reduced-motion` para animaciones GSAP.
+- Dependencias externas: Google Fonts (Sora) y GSAP 3.12.5 (CDN). Si GSAP no
+  carga, las animaciones se omiten y el entrenamiento funciona igual.
+
+## 7. Ajustes configurables
+
+| Constante | Valor | Efecto |
+|-----------|-------|--------|
+| `PROGRAM` | `[{5.4, 120}, {8.6, 60}]` | Velocidades y duraciones del intervalo. |
+| `START_DELAY_MS` | 1500 | Espera entre Start y el inicio del cronómetro. |
+| `REASSERT_MS` | 15000 | Reenvío de velocidad objetivo. |
+
+## 8. Requisitos no funcionales
+
+- **Compatibilidad:** Chrome Android (Web Bluetooth exige HTTPS y user gesture); Safari/iOS no soportan Web Bluetooth.
+- **Sin build ni dependencias propias:** HTML + manifest + service worker; se despliega por GitHub Pages.
+- **Accesibilidad mínima:** foco visible (`:focus-visible`), `tabular-nums`, contraste alto sobre fondo oscuro.
+- **Fiabilidad:** comandos BLE con reintento de `Request Control`; audio y wake lock fallan sin romper el entrenamiento.
+- **Rendimiento:** tick de 250 ms, animaciones CSS/GSAP de bajo costo.
+
+## 8-bis. PWA (instalable en Android)
+
+- **`manifest.webmanifest`:**
+  - `id`/`start_url`/`scope`: `./`; `lang: "es"`.
+  - `name`/`short_name`: cachaloterunner, `display: "standalone"`,
+    `theme_color: #04121f`, `background_color: #04121f`, `orientation: portrait`.
+  - Iconos: 192×192 y 512×512 (PNG, en `icons/`). Chrome exige al menos uno de
+    192 px y usa el de 512 para la pantalla de arranque.
+- **`sw.js`:** cachea el shell (`./`, `index.html`, `manifest.webmanifest`,
+  iconos) con `cache.add` individual —si un recurso falta, la instalación no
+  falla—. Estrategia:
+  - Navegación: **red primero**, con volcado a caché, y caché como respaldo
+    offline (así un despliegue nuevo se ve al instante).
+  - Resto del shell: caché primero.
+  - CDN (fuentes, GSAP): pasan directos a la red.
+  - Al cambiar los archivos del shell, subir `CACHE` (`cachaloterunner-vN`).
+- **Registro:** en `index.html`, `navigator.serviceWorker.register('sw.js')`,
+  tolerante a error.
+- **Instalación:** Chrome Android ofrece "Instalar" con manifest + SW con handler
+  de `fetch` + HTTPS. La app instalada sigue usando Web Bluetooth sin cambios.
+- **Fuera de alcance:** sync offline con backend, push notifications, modo offline
+  total con lógica de entrenamiento sin cinta.
+
+## 9. Pruebas
+
+- `selfCheck()` en carga (RF-15). Comprueba:
+  - bloques: 30 min = 20 tramos y 60 min = 40 tramos; totales exactos;
+    primer tramo 5.4/120 s, segundo 8.6/60 s; último tramo siempre rápido.
+  - fases en los bordes `t=119.5/120` y `phaseAt(total) === null`.
+  - duración parcial (2.5 min → 2 tramos, segundo de 30 s).
+  - distancia: 30 min ≈ 3.233 km, 60 min ≈ 6.467 km, 2.5 min ≈ 0.252 km
+    (`5.4·120 + 8.6·30` s / 3600), y bordes (`elapsed` negativo o mayor que el total).
+  - Treadmill Data: ejemplo del SIG (`1234 m`), paquete con velocidad media
+    (offset distinto), paquete con More Data (sin velocidad), paquete sin bit de
+    distancia y paquete truncado.
+- **Automáticas:** `node test/app.test.js` ejecuta el `<script>` de `index.html`
+  con un DOM falso y prueba además la distancia real (base, pausa, reanudación,
+  reset del contador de la cinta), el orden `Request Control` → comando, la
+  codificación de `Set Target Speed` y las transiciones de estado
+  (Iniciar/Pausar/Reanudar/Detener/fin).
+- Pruebas manuales pendientes: conexión con cinta real, aceptación/rechazo de
+  comandos, comportamiento tras desconexión, reanudación tras pausa (km correctos),
+  instalación PWA en Chrome Android.
+
+## 10. Riesgos y mejoras conocidas
+
+1. **La cinta sigue andando en pausa.** La pausa es solo de la app (no envía
+   `Stop`), así que la cinta mantiene la velocidad actual. Es peligroso si el
+   usuario se baja sin detener la cinta: conviene usar "Detener" o el botón físico.
+2. **Distancia de la cinta según firmware.** El estándar fija `uint24` en metros
+   después de flags/speed/avg speed, pero hay cintas que reportan con resolución de
+   10 m, que no reinician el contador al empezar o que meten campos propietarios.
+   El `uint24` envuelve a 16.777 km (irrelevante en sesiones de 1 h); si el
+   contador se reinicia, se re-basa y puede perder hasta esa lectura. Si la cinta
+   no emite `0x2ACD`, solo se muestra la estimada.
+3. **Sin persistencia:** si se recarga o el sistema mata la pestaña se pierde la
+   conexión y el progreso en curso.
+4. **PWA vs. Bluetooth en iOS:** instalable solo en Chromium/Android; en iOS se usa
+   como web normal (sin BLE).
+5. **El timer usa `Date.now()`** con intervalo de 250 ms: precisión de tramo y km
+   limitada por el tick, no crítica para uso.
+6. **`sendCommand` no espera confirmación de efecto** más allá de la respuesta
+   `80`; si el firmware acepta y no hace nada, no se detecta.
+7. Sin unidades millas ni personalización de velocidad/duración desde la UI.
+8. **Service worker:** si se cambia el shell sin subir `CACHE`, el HTML se sirve
+   por red (no queda obsoleto), pero los iconos/manifest pueden quedarse en caché
+   hasta el siguiente cambio de versión.
+9. **Audio:** si el navegador bloquea el `AudioContext` pese al gesto de usuario,
+   los beeps se pierden en silencio; el entrenamiento no se ve afectado.
