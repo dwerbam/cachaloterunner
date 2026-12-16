@@ -120,6 +120,11 @@ vm.runInContext('applySound("auto", false); applyTheme("classic"); play("finish"
 ok(tones.length === 5, 'fanfarria final del tema clásico: ' + tones.length);
 vm.runInContext('applyTheme("classic"); applySound("auto", false)', ctx);
 
+vm.runInContext('sound = "auto"; toggleMute()', ctx);
+ok(vm.runInContext('sound', ctx) === 'off' && store['cr.sound'] === 'off', 'mute rápido silencia');
+vm.runInContext('toggleMute()', ctx);
+ok(vm.runInContext('sound', ctx) === 'auto' && store['cr.sound'] === 'auto', 'mute rápido reactiva');
+
 // ---- programa y presets ----
 ok(vm.runInContext('program[0].speed + "/" + program[1].seconds', ctx) === '5.4/60', 'programa por defecto');
 ok(els.phase.textContent.includes('5.4 km/h · 2 min'), 'resumen del programa: ' + els.phase.textContent);
@@ -302,15 +307,24 @@ const kmText = () => els.kmReal.textContent;
   // ---- puntuación y niveles ----
   await vm.runInContext('start()', ctx);
   ok(String(els.score.textContent) === '0', 'puntos a 0 al iniciar: ' + els.score.textContent);
+  const marks = els.marks.innerHTML;
+  ok((marks.match(/<span/g) || []).length === 19, 'checkpoints por tramo: ' + (marks.match(/<span/g) || []).length);
+  ok((marks.match(/class="lv"/g) || []).length === 4, 'checkpoints de nivel: ' + (marks.match(/class="lv"/g) || []).length);
   vm.runInContext('pausedElapsed = 121; runStart = Date.now(); tick()', ctx);
   ok(String(els.score.textContent) === '120', 'puntos en el tramo rápido (100 + 2 min): ' + els.score.textContent);
   vm.runInContext('pausedElapsed = 361; runStart = Date.now(); tick()', ctx);
   ok(vm.runInContext('lastSpeedIdx', ctx) === 4, 'salto al tramo 5');
   ok(vm.runInContext('level', ctx) === 2, 'nivel 2 tras 4 tramos: ' + vm.runInContext('level', ctx));
   ok(els.levelUp.textContent === 'NIVEL 2', 'aviso de nivel: ' + els.levelUp.textContent);
+  ok(els.scoreLbl.textContent === 'puntos · nivel 2', 'nivel junto a los puntos: ' + els.scoreLbl.textContent);
+  ok(vm.runInContext('combo', ctx) === 2, 'racha de tramos: ' + vm.runInContext('combo', ctx));
+  ok(els.delta.textContent.includes('racha 2'), 'racha en el HUD: ' + els.delta.textContent);
   ok(String(els.score.textContent) === '460', 'puntos con 4 tramos y 6 min: ' + els.score.textContent);
+  vm.runInContext('pause()', ctx);
+  ok(vm.runInContext('combo', ctx) === 0, 'la pausa corta la racha');
   vm.runInContext('stopSession("test")', ctx);
   ok(els.score.textContent === '0' && vm.runInContext('level', ctx) === 1, 'Detener resetea puntos y nivel');
+  ok(els.marks.innerHTML === '', 'Detener limpia los checkpoints');
 
   // ---- fin de sesión ----
   vm.runInContext('scores = [];', ctx);
@@ -329,5 +343,5 @@ const kmText = () => els.kmReal.textContent;
     console.error(failures + ' fallo(s)');
     process.exit(1);
   }
-  console.log('OK: selfCheck, cinta, estados, temas/sonidos, programa y récords');
+  console.log('OK: selfCheck, cinta, estados, temas/sonidos, programa, récords y HUD');
 })();

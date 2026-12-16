@@ -97,7 +97,13 @@
   .seg button { border-radius:12px; font-weight:600; }
   .seg button.on { background:linear-gradient(135deg,#0ea5e9,#4fd1ff); border-color:transparent; color:#03141f; }
 
-  .display { display:flex; flex-direction:column; align-items:center; gap:12px; padding-top:18px; }
+  .display { display:flex; flex-direction:column; align-items:center; gap:12px; padding-top:18px; position:relative; }
+  .mini { position:absolute; top:10px; right:10px; width:38px; height:38px; min-height:38px; padding:0;
+    border-radius:50%; opacity:.85; z-index:1; }
+  .mini svg { width:18px; height:18px; }
+  .mini .ico-off { display:none; }
+  .mini.muted .ico-on { display:none; }
+  .mini.muted .ico-off { display:block; }
   .dial { --p:0; --ring:var(--slow); position:relative; width:min(72vw, 250px); aspect-ratio:1; border-radius:50%;
     background:conic-gradient(from -90deg, var(--ring) calc(var(--p) * 1%), rgba(140,220,255,.10) 0);
     display:grid; place-items:center;
@@ -123,6 +129,12 @@
     transform:scaleX(0); background:linear-gradient(90deg, var(--slow), var(--fast));
     transition:transform .25s linear;
   }
+  .bar-wrap { position:relative; width:100%; margin-top:6px; }
+  .bar-wrap .bar { margin-top:0; }
+  .marks { position:absolute; inset:0; pointer-events:none; }
+  .marks span { position:absolute; top:-2px; bottom:-2px; width:1px; transform:translateX(-50%);
+    background:rgba(232,246,255,.22); }
+  .marks span.lv { width:2px; background:var(--fast); opacity:.85; }
   .metrics { width:100%; display:flex; gap:10px; margin-top:8px; }
   .metric { flex:1; text-align:center; padding:8px 6px; border-radius:12px; background:rgba(255,255,255,.035);
     border:1px solid rgba(140,220,255,.08);
@@ -359,6 +371,17 @@
   html[data-theme="rpg"] .scores li { border-radius:3px; background:rgba(10,16,32,.5); }
   html[data-theme="rpg"] .scores .pts { font-family:var(--num); font-size:24px; }
   html[data-theme="rpg"] .scores .meta { font-family:var(--num); font-size:14px; }
+
+  /* HUD: mute y checkpoints por tema */
+  html[data-theme="arcade"] .mini { border-radius:0; border:2px solid var(--line); background:#130727;
+    box-shadow:3px 3px 0 rgba(45,226,255,.22); }
+  html[data-theme="arcade"] .marks span { width:2px; background:rgba(45,226,255,.28); }
+  html[data-theme="arcade"] .marks span.lv { background:var(--fast); }
+  html[data-theme="gameboy"] .mini { border-radius:0; border:3px solid var(--txt); background:#9bbc0f; }
+  html[data-theme="gameboy"] .marks span { background:rgba(15,56,15,.35); }
+  html[data-theme="gameboy"] .marks span.lv { background:#0f380f; }
+  html[data-theme="rpg"] .marks span { background:rgba(232,238,255,.22); }
+  html[data-theme="rpg"] .marks span.lv { background:var(--fast); }
 </style>
 </head>
 <body>
@@ -410,6 +433,10 @@
   </div>
 
   <div class="card display">
+    <button id="muteBtn" class="mini" aria-label="Silenciar sonido" title="Silencio">
+      <svg class="ico-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h3l4-4v14l-4-4H4z" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+      <svg class="ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h3l4-4v14l-4-4H4z" fill="currentColor" stroke="none"/><path d="M16 9l5 6M21 9l-5 6"/></svg>
+    </button>
     <div class="dial" id="dial">
       <div class="dial-inner">
         <div id="speed" class="speed">--<small>km/h</small></div>
@@ -417,11 +444,14 @@
     </div>
     <div id="delta" class="delta">Listo</div>
     <div style="width:100%">
-      <div class="bar"><i id="totalBar"></i></div>
+      <div class="bar-wrap">
+        <div class="bar"><i id="totalBar"></i></div>
+        <div class="marks" id="marks" aria-hidden="true"></div>
+      </div>
       <div class="metrics">
         <div class="metric"><b id="left">00:00</b><span>restante</span></div>
         <div class="metric"><b id="cycles">0/0</b><span>tramo</span></div>
-        <div class="metric"><b id="score">0</b><span>puntos</span></div>
+        <div class="metric"><b id="score">0</b><span id="scoreLbl">puntos</span></div>
       </div>
       <div class="dists">
         <div><b id="kmEst">0,00</b>km estimados</div>
@@ -591,6 +621,7 @@ let audioCtx = null;
 // gamificación
 let level = 1;          // nivel actual (sube cada LEVEL_EVERY tramos)
 let levelTimer = null;  // oculta el aviso de nivel
+let combo = 0;          // tramos seguidos sin pausar
 
 // preferencias (tema, sonido, programa de entrenamiento); no hay datos de sesión
 let theme = 'classic';
@@ -758,6 +789,7 @@ function applySound(name, preview = true) {
     ensureAudio();
     play('coin');
   }
+  updateMuteBtn();
 }
 
 function showLevel(msg, ms = 1700) {
@@ -893,6 +925,36 @@ function renderScores() {
   if (empty) empty.hidden = rows.length > 0;
 }
 
+// --- HUD: checkpoints del plan y silencio rápido ---
+function buildMarks() {
+  const el = $('marks');
+  if (!el) return;
+  el.innerHTML = '';
+  if (!schedule.length || !totalSeconds) return;
+  let t = 0, html = '';
+  for (let i = 1; i < schedule.length; i++) {
+    t += schedule[i - 1].seconds;
+    const lv = i % LEVEL_EVERY === 0;
+    html += '<span' + (lv ? ' class="lv"' : '') + ' style="left:' +
+      (t / totalSeconds * 100).toFixed(2) + '%"></span>';
+  }
+  el.innerHTML = html;
+}
+
+function updateMuteBtn() {
+  const b = $('muteBtn');
+  if (!b) return;
+  b.classList.toggle('muted', sound === 'off');
+  if (b.setAttribute) {
+    b.setAttribute('aria-label', sound === 'off' ? 'Activar sonido' : 'Silenciar sonido');
+    b.setAttribute('title', sound === 'off' ? 'Activar sonido' : 'Silenciar sonido');
+  }
+}
+
+function toggleMute() {
+  applySound(sound === 'off' ? 'auto' : 'off');
+}
+
 // --- BLE ---
 async function connect() {
   if (!navigator.bluetooth) {
@@ -959,7 +1021,10 @@ function onDisconnected() {
   $('left').textContent = '00:00';
   $('cycles').textContent = '0/0';
   $('score').textContent = '0';
+  $('scoreLbl').textContent = 'puntos';
+  $('marks').innerHTML = '';
   level = 1;
+  combo = 0;
   hideLevel();
   if (schedule.length) $('delta').textContent = 'Entrenamiento interrumpido';
   setStatus('Desconectada');
@@ -1106,6 +1171,7 @@ async function start() {
 
   schedule = buildSchedule(minutes, program);
   totalSeconds = schedule.reduce((a, b) => a + b.seconds, 0);
+  buildMarks();
   lastSpeedIdx = -1;
   pausedElapsed = 0;
   isPaused = false;
@@ -1114,10 +1180,12 @@ async function start() {
   realDist = 0;
   lastRawKm = 0;
   level = 1;
+  combo = 0;
   hideLevel();
 
   $('cycles').textContent = '0/' + schedule.length;
   $('score').textContent = '0';
+  $('scoreLbl').textContent = 'puntos';
   $('speed').innerHTML = '--<small>km/h</small>';
   $('kmEst').textContent = fmtKm(0);
   $('kmRealWrap').hidden = true;
@@ -1203,6 +1271,7 @@ function tick() {
 
     // sonidos gamificados: cambio de tramo, ciclo completado y subida de nivel
     if (prev) {
+      combo++;
       if (phase.speed >= 8) {
         play('boost');
       } else {
@@ -1215,6 +1284,7 @@ function tick() {
       level = lvl;
       play('level');
       showLevel('NIVEL ' + lvl);
+      $('scoreLbl').textContent = 'puntos · nivel ' + lvl;
     }
 
     $('dial').style.setProperty('--ring', phase.speed >= 8 ? 'var(--fast)' : 'var(--slow)');
@@ -1231,7 +1301,8 @@ function tick() {
   $('dial').style.setProperty('--p', (1 - phase.remaining / blockTotal) * 100);
 
   $('speed').innerHTML = phase.speed.toFixed(1) + '<small>km/h</small>';
-  $('delta').textContent = 'Tramo ' + (phase.i + 1) + '/' + schedule.length + ' · cambia en ' + fmt(phase.remaining);
+  $('delta').textContent = 'Tramo ' + (phase.i + 1) + '/' + schedule.length + ' · cambia en ' + fmt(phase.remaining) +
+    (combo >= 2 ? ' · racha ' + combo : '');
   $('left').textContent = fmt(totalSeconds - elapsed);
   $('cycles').textContent = (phase.i + 1) + '/' + schedule.length;
   $('kmEst').textContent = fmtKm(distAt(schedule, elapsed));
@@ -1245,6 +1316,7 @@ function pause() {
   stopTimer();
   running = false;
   isPaused = true;
+  combo = 0;
   realOffset = realDist; // congelar la distancia de la cinta durante la pausa
   machineStop(); // seguridad: parar también la cinta
   document.body.classList.remove('running');
@@ -1268,6 +1340,7 @@ function stopSession(msg = 'Detenido') {
   isPaused = false;
   pausedElapsed = 0;
   lastSpeedIdx = -1;
+  combo = 0;
   realBase = null;
   realOffset = 0;
   realDist = 0;
@@ -1280,6 +1353,8 @@ function stopSession(msg = 'Detenido') {
   $('left').textContent = '00:00';
   $('cycles').textContent = '0/0';
   $('score').textContent = '0';
+  $('scoreLbl').textContent = 'puntos';
+  $('marks').innerHTML = '';
   level = 1;
   hideLevel();
   $('kmEst').textContent = fmtKm(0);
@@ -1315,6 +1390,7 @@ $('disconnect').onclick = disconnect;
 $('start').onclick = start;
 $('pause').onclick = pause;
 $('stop').onclick = () => stopSession('Reiniciado');
+$('muteBtn').onclick = toggleMute;
 $('m30').onclick = () => selectMinutes(30);
 $('m60').onclick = () => selectMinutes(60);
 

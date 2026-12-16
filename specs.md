@@ -47,20 +47,20 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 | RF-3 | Programa por defecto: 5.4 km/h × 2 min alternado con 8.6 km/h × 1 min, repitiendo hasta agotar el tiempo. El último bloque se recorta para completar exactamente la duración. Los valores son editables con presets o a mano (§6-ter). |
 | RF-4 | Envío de velocidad objetivo en cada cambio de tramo y reenvío periódico cada `REASSERT_MS` (15 s) por si la cinta pierde el objetivo. |
 | RF-5 | Retraso inicial `START_DELAY_MS` (1.5 s): tras enviar Start, la cinta arranca antes de que comience el cronómetro del tramo 1. Durante ese lapso el estado es "Arrancando" y **Detener cancela** el arranque. |
-| RF-6 | Pantalla: velocidad objetivo en km/h, tiempo restante del tramo ("cambia en MM:SS"), tiempo restante total, contador de tramo (n/N), puntos, anillo de progreso del tramo actual y barra de progreso total. |
+| RF-6 | Pantalla: velocidad objetivo en km/h, tiempo restante del tramo ("cambia en MM:SS"), tiempo restante total, contador de tramo (n/N), puntos, anillo de progreso del tramo actual, barra de progreso total con **checkpoints** por tramo (y marcas de nivel) y **botón de silencio** en la esquina. |
 | RF-7 | **Señal auditiva por tema** en los eventos de la sesión (inicio, cambio a rápido, vuelta a lento, ciclo completado, subida de nivel, meta y pausa), con un pack distinto para cada tema visual (§6-bis). Tolerante a fallos y con **un único `AudioContext`**, creado y reanudado en el click de "Iniciar" (la política de autoplay exige un gesto de usuario); nunca se crea uno por tramo. |
 | RF-8 | **Pausa segura:** detiene el cronómetro, congela el progreso y **envía `Stop` a la cinta** (la cinta no debe quedarse andando sin el usuario). Congela también las dos distancias mostradas. Muestra en pantalla el **total de km recorridos hasta el momento** (estimada y real) y que la cinta está detenida. El botón de acción pasa a ser **Reanudar**. |
 | RF-8-bis | **Reanudar:** vuelve a arrancar la cinta con `Start or Resume` (`0x07`), espera `START_DELAY_MS` y reanuda el cronómetro; el primer tick reenvía la velocidad objetivo del tramo actual. Durante la espera el estado es "Reanudando" y **Detener cancela**. Si el `Start` falla se vuelve a Pausado sin perder el progreso. |
 | RF-9 | **Distancia, doble fuente:** (a) **estimada**, calculada en cada tick como la integral del plan hasta `elapsed` (`distAt(schedule, elapsed)`, no se acumula por delta, no acumula deriva); (b) **real**, leída de la cinta vía Treadmill Data (`0x2ACD`) como diferencia desde la primera lectura tomada tras Start/Reanudar. La UI muestra ambas; la real permanece oculta hasta la primera notificación. Ambas se reinician a 0 al iniciar, resetear o desconectar. |
 | RF-10 | **Detener = reset:** el botón **Detener** solo existe en pausa y durante el arranque (donde cancela). Al pulsarlo se envía `Stop` a la cinta, se limpian cronómetro, distancias y estado, y vuelve a estado de inicio (listo para una nueva sesión). No hay Detener mientras corre: primero se pausa; desde pausa, Detener es la única salida. |
-| RF-11 | **Botones minimizados** — como máximo 3 controles activos (conexión + duración + acción) y un solo botón de acción principal, salvo en pausa (Reanudar + Detener). Ver §6. |
+| RF-11 | **Botones minimizados** — como máximo 3 controles activos (conexión + duración + acción) y un solo botón de acción principal, salvo en pausa (Reanudar + Detener) y el icono de silencio del HUD. Ver §6. |
 | RF-12 | **PWA instalable en Android:** `manifest.webmanifest` + service worker; al abrir en Chrome Android aparece la opción "Instalar app" y se ejecuta en ventana standalone con tema propio. Ver §8-bis. |
 | RF-13 | Wake lock de pantalla mientras hay sesión activa (corriendo **o en pausa**); se re-solicita si la pestaña vuelve a ser visible. Se libera al terminar, resetear o desconectar. |
 | RF-14 | Desconexión inesperada: reset de estado (incluidas las distancias), mensaje "Entrenamiento interrumpido", botones deshabilitados hasta reconectar. |
 | RF-15 | Auto-verificación (`selfCheck`) al cargar: valida la construcción del calendario (30/60 min, bloques, bordes de fase, duración parcial 2.5 min), el cálculo de distancia, el parseo de Treadmill Data, la estructura de los packs de sonido/temas y los presets del programa. Lanza error si falla. |
 | RF-16 | **Orden de comandos:** antes de cualquier procedimiento se asegura el control. Si `hasControl` es falso se escribe `Request Control` y se espera su respuesta hasta 1.2 s; si la cinta no contesta se sigue adelante (muchas conceden el control sin notificar). Cualquier respuesta con `result ≠ 0x01` marca `hasControl = false` para reintentar en el siguiente comando. |
 | RF-17 | **Temas y ajustes:** un engranaje en la cabecera abre un diálogo con "Aspecto" (Océano, Arcade, Game Boy, RPG) y "Sonido" (Tema, Chiptune, Silencio). El cambio es inmediato y se conserva entre visitas (`localStorage`), aplicándose antes del primer pintado. Ver §6-bis. |
-| RF-18 | **Gamificación:** puntos = 100 × tramos completados + 10 × minutos completados; nivel = ⌊tramo actual / `LEVEL_EVERY`⌋ + 1. Al subir de nivel se muestra un aviso "NIVEL n" y suena el evento `level`; al completar la sesión, "¡META! · N puntos" y `finish`. |
+| RF-18 | **Gamificación:** puntos = 100 × tramos completados + 10 × minutos completados; nivel = ⌊tramo actual / `LEVEL_EVERY`⌋ + 1. Al subir de nivel se muestra un aviso "NIVEL n" y suena el evento `level`; al completar la sesión, "¡META! · N puntos" y `finish`. El HUD muestra el nivel junto a los puntos y una **racha** de tramos seguidos sin pausar (a partir de 2). |
 | RF-19 | **Récords:** al completar una sesión se guarda un resumen (duración, puntos, nivel, km estimados/reales y fecha). En ajustes se ven los 5 mejores de la duración seleccionada, ordenados por puntos. Si la sesión supera el mejor registro de esa duración, el aviso de meta añade "¡RÉCORD!". Se conservan las últimas 50 entradas. |
 
 ## 4. Protocolo BLE (FTMS)
@@ -273,6 +273,15 @@ Cada tema define su propio pack de sonido (`SOUND_PACKS`), programado con notas
   ajustes, "Récords" muestra el top 5 por puntos de la duración activa (30/60 min),
   con km estimados/reales y fecha `dd/mm`. Si la sesión supera el mejor registro
   de esa duración, la meta añade `· ¡RÉCORD!`. Se guardan como máximo 50 entradas.
+- **Checkpoints:** la barra total lleva una marca fina en cada frontera de tramo y
+  una marca destacada en cada frontera de nivel (cada `LEVEL_EVERY` tramos); se
+  recalculan al iniciar y se limpian al Detener o desconectar.
+- **Racha:** `combo` cuenta los cambios de tramo seguidos sin pausar. A partir de 2
+  aparece `· racha n` junto al texto del tramo. Es solo indicador: no multiplica
+  los puntos. Se reinicia al pausar, Detener, iniciar y desconectar.
+- **Silencio rápido:** el icono de altavoz del HUD alterna entre `off` y `auto`
+  (nunca fuerza chiptune), se sincroniza con el ajuste de Sonido y persiste en
+  `cr.sound`.
 - Los avisos son `pointer-events:none`: nunca bloquean los botones.
 
 ## 6-ter. Editor de entrenamiento
@@ -367,7 +376,8 @@ En el diálogo de ajustes, sección **Entrenamiento**:
   También cubre el editor de programa (presets, rechazo de valores inválidos,
   minutos→segundos, resumen en cabecera y calendario resultante), los récords
   (filtrado por duración, orden por puntos, validación y aviso de récord al
-  terminar) y comprueba que el tema guardado se lee antes de `<main>`.
+  terminar), el HUD (checkpoints por tramo y nivel, racha y silencio rápido) y
+  comprueba que el tema guardado se lee antes de `<main>`.
 - Pruebas manuales pendientes: conexión con cinta real, aceptación/rechazo de
   comandos, comportamiento tras desconexión, reanudación tras pausa (km correctos),
   instalación PWA en Chrome Android y revisión visual de los cuatro temas en móvil.
