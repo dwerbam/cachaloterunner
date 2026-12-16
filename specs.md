@@ -1,8 +1,9 @@
 # cachaloterunner — Especificaciones
 
-**Versión del documento:** 2026-12-16 (rev. 3) · **Repositorio:** dwerbam/cachaloterunner
+**Versión del documento:** 2026-12-16 (rev. 4) · **Repositorio:** dwerbam/cachaloterunner
 **Naturaleza:** aplicación web de una sola página (SPA sin build), `index.html` autocontenido
-(HTML + CSS + un bloque `<script>` inline).
+(HTML + CSS + un bloque `<script>` principal inline y un mini script en `<head>` que
+aplica el tema guardado antes del primer pintado).
 **Despliegue:** GitHub Pages (HTTPS) + PWA instalable en Android.
 
 ## 1. Propósito
@@ -20,10 +21,16 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 - Cronómetro, progreso por tramo y barra total, distancia estimada y distancia
   leída de la cinta, pantalla encendida.
 - Pausa con lectura de km recorridos; Detener = reinicio completo.
+- Gamificación ligera: puntos, niveles y sonidos temáticos (ver §6-bis).
+- Cuatro temas visuales (océano, arcade, Game Boy, RPG) y tres modos de sonido
+  (tema, chiptune, silencio) con selector en un engranaje; la preferencia se
+  guarda en localStorage.
 - PWA instalable en Android (manifest + service worker).
 
 **Fuera:**
-- Persistencia de datos (sin localStorage, sin backend, sin analytics).
+- Persistencia de datos de entrenamiento (sin backend, sin analytics, sin
+  historial). En localStorage solo se guardan las preferencias `cr.theme` y
+  `cr.sound`.
 - Personalización del programa desde la UI (se edita `PROGRAM` en el código).
 - Soporte de inclinación, resistencia, frecuencia cardíaca, unidades millas.
 - Parada automática de la cinta al pausar (la pausa no envía `Stop`; ver RF-8).
@@ -37,8 +44,8 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 | RF-3 | Programa por defecto: 5.4 km/h × 2 min alternado con 8.6 km/h × 1 min, repitiendo hasta agotar el tiempo. El último bloque se recorta para completar exactamente la duración. |
 | RF-4 | Envío de velocidad objetivo en cada cambio de tramo y reenvío periódico cada `REASSERT_MS` (15 s) por si la cinta pierde el objetivo. |
 | RF-5 | Retraso inicial `START_DELAY_MS` (1.5 s): tras enviar Start, la cinta arranca antes de que comience el cronómetro del tramo 1. Durante ese lapso el estado es "Arrancando" y **Detener cancela** el arranque. |
-| RF-6 | Pantalla: velocidad objetivo en km/h, tiempo restante del tramo ("cambia en MM:SS"), tiempo restante total, contador de tramo (n/N), anillo de progreso del tramo actual y barra de progreso total. |
-| RF-7 | Señal auditiva en cada cambio de tramo: beep de 0.5 s (440 Hz lento / 660 Hz rápido) vía Web Audio, tolerante a fallos. Se usa **un único `AudioContext`**, creado y reanudado en el click de "Iniciar" (la política de autoplay exige un gesto de usuario); nunca se crea uno por tramo. |
+| RF-6 | Pantalla: velocidad objetivo en km/h, tiempo restante del tramo ("cambia en MM:SS"), tiempo restante total, contador de tramo (n/N), puntos, anillo de progreso del tramo actual y barra de progreso total. |
+| RF-7 | **Señal auditiva por tema** en los eventos de la sesión (inicio, cambio a rápido, vuelta a lento, ciclo completado, subida de nivel, meta y pausa), con un pack distinto para cada tema visual (§6-bis). Tolerante a fallos y con **un único `AudioContext`**, creado y reanudado en el click de "Iniciar" (la política de autoplay exige un gesto de usuario); nunca se crea uno por tramo. |
 | RF-8 | **Pausa:** detiene el cronómetro y congela el progreso del entrenamiento **sin enviar Stop a la cinta** (la cinta sigue a la velocidad actual). Congela también las dos distancias mostradas. Muestra en pantalla el **total de km recorridos hasta el momento** (estimada y real). El botón de acción pasa a ser **Reanudar**. |
 | RF-9 | **Distancia, doble fuente:** (a) **estimada**, calculada en cada tick como la integral del plan hasta `elapsed` (`distAt(schedule, elapsed)`, no se acumula por delta, no acumula deriva); (b) **real**, leída de la cinta vía Treadmill Data (`0x2ACD`) como diferencia desde la primera lectura tomada tras Start/Reanudar. La UI muestra ambas; la real permanece oculta hasta la primera notificación. Ambas se reinician a 0 al iniciar, resetear o desconectar. |
 | RF-10 | **Detener = reset:** el botón **Detener** solo existe en pausa y durante el arranque (donde cancela). Al pulsarlo se envía `Stop` a la cinta, se limpian cronómetro, distancias y estado, y vuelve a estado de inicio (listo para una nueva sesión). No hay Detener mientras corre: primero se pausa; desde pausa, Detener es la única salida. |
@@ -46,8 +53,10 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 | RF-12 | **PWA instalable en Android:** `manifest.webmanifest` + service worker; al abrir en Chrome Android aparece la opción "Instalar app" y se ejecuta en ventana standalone con tema propio. Ver §8-bis. |
 | RF-13 | Wake lock de pantalla mientras hay sesión activa (corriendo **o en pausa**); se re-solicita si la pestaña vuelve a ser visible. Se libera al terminar, resetear o desconectar. |
 | RF-14 | Desconexión inesperada: reset de estado (incluidas las distancias), mensaje "Entrenamiento interrumpido", botones deshabilitados hasta reconectar. |
-| RF-15 | Auto-verificación (`selfCheck`) al cargar: valida la construcción del calendario (30/60 min, bloques, bordes de fase, duración parcial 2.5 min), el cálculo de distancia y el parseo de Treadmill Data. Lanza error si falla. |
+| RF-15 | Auto-verificación (`selfCheck`) al cargar: valida la construcción del calendario (30/60 min, bloques, bordes de fase, duración parcial 2.5 min), el cálculo de distancia, el parseo de Treadmill Data y la estructura de los packs de sonido y temas. Lanza error si falla. |
 | RF-16 | **Orden de comandos:** antes de cualquier procedimiento se asegura el control. Si `hasControl` es falso se escribe `Request Control` y se espera su respuesta hasta 1.2 s; si la cinta no contesta se sigue adelante (muchas conceden el control sin notificar). Cualquier respuesta con `result ≠ 0x01` marca `hasControl = false` para reintentar en el siguiente comando. |
+| RF-17 | **Temas y ajustes:** un engranaje en la cabecera abre un diálogo con "Aspecto" (Océano, Arcade, Game Boy, RPG) y "Sonido" (Tema, Chiptune, Silencio). El cambio es inmediato y se conserva entre visitas (`localStorage`), aplicándose antes del primer pintado. Ver §6-bis. |
+| RF-18 | **Gamificación:** puntos = 100 × tramos completados + 10 × minutos completados; nivel = ⌊tramo actual / `LEVEL_EVERY`⌋ + 1. Al subir de nivel se muestra un aviso "NIVEL n" y suena el evento `level`; al completar la sesión, "¡META! · N puntos" y `finish`. |
 
 ## 4. Protocolo BLE (FTMS)
 
@@ -130,6 +139,9 @@ Variables principales:
 - `realOffset` — km de la cinta congelados en la última pausa.
 - `realDist` — km de la cinta desde el inicio del plan (no crece en pausa).
 - `lastRawKm` — última distancia total notificada por la cinta.
+- `level` — nivel actual (1 al iniciar; sube cada `LEVEL_EVERY` tramos).
+- `theme`, `sound` — preferencias de aspecto y sonido (`classic|arcade|gameboy|rpg`
+  y `auto|chiptune|off`).
 - `audioCtx`, `wakeLock`.
 
 La distancia estimada no tiene variable propia: se calcula con
@@ -152,9 +164,12 @@ cualquier estado ──desconexión BLE──► Sin conexión (reset, "Entrenam
 El `tick()` cada 250 ms:
 1. Calcula `elapsed = pausedElapsed + (Date.now() - runStart)/1000`.
 2. `phaseAt()` devuelve el tramo activo y su tiempo restante; si `elapsed ≥ total` → `finish()`.
-3. Si cambió de tramo: `setSpeed()`, beep, color del anillo (azul lento / naranja rápido), animaciones GSAP.
+3. Si cambió de tramo: `setSpeed()`, sonido del evento (`boost` al pasar a rápido,
+   `ease` + `coin` al cerrar un ciclo), comprobación de nivel, color del anillo
+   (azul lento / naranja rápido), animaciones GSAP.
 4. Si no cambió pero pasaron `REASSERT_MS`: reenvía velocidad.
-5. Actualiza anillo (`--p` = % del tramo), texto de velocidad, delta, tiempo restante total, contador de tramo, distancia estimada y barra total.
+5. Actualiza anillo (`--p` = % del tramo), texto de velocidad, delta, tiempo
+   restante total, contador de tramo, puntos, distancia estimada y barra total.
 
 La distancia real se actualiza por notificación BLE, no en el tick: se ignora
 mientras no hay sesión activa (pausa incluida), y al pausar se fija `realOffset`
@@ -179,7 +194,10 @@ conectar) no cuentan como activos.
   reset completo (envía `Stop`, limpia cronómetro/km/estado).
 - Sesión completada (`finish`): envía `Stop`, muestra "¡Completado!" con la
   distancia estimada y la real si existe, y deja visible **Iniciar**.
-- Tema oscuro oceánico ("cachalote"): fondo degradado, ballena SVG, olas animadas, burbujas. Fuente Sora.
+- **Temas visuales:** el tema Océano ("cachalote", por defecto) usa fondo degradado,
+  ballena SVG, olas animadas, burbujas y fuente Sora. Hay tres temas pixelart/retro
+  alternativos con selector en un engranaje; ver §6-bis.
+- Métricas inferiores: restante, tramo (n/N) y puntos.
 - Tarjeta de conexión: estado (`status`), botón Conectar/Desconectar. Desconectar
   está visible siempre que haya conexión, **también en pausa**.
 - Todos los botones ocultables usan el atributo `hidden`, y el CSS incluye
@@ -190,8 +208,56 @@ conectar) no cuentan como activos.
   (real, solo si la cinta envía `0x2ACD`). No se comparan ni se corrige una con la
   otra: cada una informa de lo que mide.
 - Diseño móvil-first (máx. 420 px), respeta `prefers-reduced-motion` para animaciones GSAP.
-- Dependencias externas: Google Fonts (Sora) y GSAP 3.12.5 (CDN). Si GSAP no
+- Dependencias externas: Google Fonts (Sora, Press Start 2P, VT323) y GSAP 3.12.5
+  (CDN). Si una fuente no carga se usa la monoespaciada del sistema; si GSAP no
   carga, las animaciones se omiten y el entrenamiento funciona igual.
+
+## 6-bis. Temas visuales y sonoros (pixelart / retro)
+
+**Selector:** botón de engranaje (⚙) en la cabecera → `<dialog>` con dos segmentos:
+
+- **Aspecto:** `Océano` (tema original), `Arcade`, `Game Boy`, `RPG`.
+- **Sonido:** `Tema` (pack del tema activo), `Chiptune` (fuerza el pack arcade),
+  `Silencio`.
+
+Los cambios se aplican al instante y se guardan en `localStorage` (`cr.theme`,
+`cr.sound`). El tema se aplica como `data-theme` en `<html>` desde un script del
+`<head>`, antes del primer pintado, para evitar el parpadeo; `Océano` no lleva
+atributo. También se actualiza `<meta name="theme-color">` con el color del tema.
+
+| Tema | Estética | Paleta | Tipografía | Detalles de UI |
+|------|----------|--------|------------|----------------|
+| **Océano** | Abisal, suave, sin píxeles | azul abisal `#04121f`, cian `#4fd1ff`, naranja `#ff9d4d` | Sora | Ballena SVG, olas, burbujas, tarjetas glass, dial circular con glow. |
+| **Arcade** | CRT de salón recreativo | negro `#05010d`, cian `#2de2ff`, magenta `#ff3ea5` | Press Start 2P + VT323 | Scanlines y rejilla neón, botones y tarjetas cuadradas con sombra dura, dial cuadrado, textos en mayúsculas. |
+| **Game Boy** | DMG original, 4 tonos verdes | `#8bac0f`, `#9bbc0f`, `#306230`, `#0f380f` | Press Start 2P | Fondo tramado, sin ballena/olas, bordes gruesos, dial "pixel" (sin glow), sin gradientes llamativos. |
+| **RPG** | JRPG de 16 bits nocturno | azul noche `#0a1024`, azul claro `#c9d8ff`, dorado `#ffd35c`, verde `#2f9e44` | Press Start 2P + VT323 | Cielo estrellado, marcos dobles claros, botones con sombra, acentos dorados, barra de progreso verde. |
+
+Cada tema define su propio pack de sonido (`SOUND_PACKS`), programado con notas
+`[Hz, duración, forma de onda, volumen, retardo]` sobre el `AudioContext` único:
+
+| Evento | Cuándo suena |
+|--------|--------------|
+| `start` | Al pulsar Iniciar/Reanudar. |
+| `boost` | Al entrar en un tramo rápido (8.6 km/h). |
+| `ease` | Al volver a un tramo lento (5.4 km/h). |
+| `coin` | Al completar un ciclo (rápido → lento). |
+| `level` | Al subir de nivel; es la fanfarria más reconocible (en Arcade, estilo "1-UP": E5-G5-E6-C6-D6-G6). |
+| `finish` | Al completar la sesión (meta). |
+| `pause` | Al pausar. |
+
+- **Océano:** ondas senoidales suaves, arpegios cortos, volumen bajo.
+- **Arcade:** ondas cuadradas, arpegios rápidos tipo recreativa.
+- **Game Boy:** cuadradas graves, frases cortas de 3–4 notas.
+- **RPG:** triángulo (bajo/melodía) y cuadrada (acentos), fanfarria más larga.
+
+**Gamificación:**
+- **Puntos:** `100 × tramos completados + 10 × minutos completados`, visibles en la
+  tercera métrica. Se resetean al iniciar, al Detener y al desconectar.
+- **Nivel:** `⌊tramo actual / LEVEL_EVERY⌋ + 1` (con `LEVEL_EVERY = 4`: niveles 2, 3…
+  en los tramos 5, 9, 13…). Al subir se muestra `NIVEL n` en un overlay centrado
+  (`aria-live="polite"`, 1.7 s) y suena `level`. En la meta el overlay muestra
+  `¡META! · N puntos` durante 2.6 s y suena `finish`.
+- Los avisos son `pointer-events:none`: nunca bloquean los botones.
 
 ## 7. Ajustes configurables
 
@@ -200,12 +266,13 @@ conectar) no cuentan como activos.
 | `PROGRAM` | `[{5.4, 120}, {8.6, 60}]` | Velocidades y duraciones del intervalo. |
 | `START_DELAY_MS` | 1500 | Espera entre Start y el inicio del cronómetro. |
 | `REASSERT_MS` | 15000 | Reenvío de velocidad objetivo. |
+| `LEVEL_EVERY` | 4 | Tramos completados por nivel (gamificación). |
 
 ## 8. Requisitos no funcionales
 
 - **Compatibilidad:** Chrome Android (Web Bluetooth exige HTTPS y user gesture); Safari/iOS no soportan Web Bluetooth.
 - **Sin build ni dependencias propias:** HTML + manifest + service worker; se despliega por GitHub Pages.
-- **Accesibilidad mínima:** foco visible (`:focus-visible`), `tabular-nums`, contraste alto sobre fondo oscuro.
+- **Accesibilidad mínima:** foco visible (`:focus-visible`), `tabular-nums`, contraste alto en cada tema (Game Boy usa verde oscuro sobre claro), aviso de nivel con `aria-live`, botones con `aria-label` (engranaje).
 - **Fiabilidad:** comandos BLE con reintento de `Request Control`; audio y wake lock fallan sin romper el entrenamiento.
 - **Rendimiento:** tick de 250 ms, animaciones CSS/GSAP de bajo costo.
 
@@ -219,6 +286,9 @@ conectar) no cuentan como activos.
     `purpose: "any"`, más `icon-maskable-512.png` con `purpose: "maskable"`
     (ballena dentro del ~65 % central, para que no la recorte el sistema).
     Chrome exige al menos uno de 192 px y usa el de 512 para la pantalla de arranque.
+  - `theme_color`/`background_color` del manifest son fijos (océano) para la
+    pantalla de arranque; en ejecución, `<meta name="theme-color">` se actualiza
+    con el color del tema activo.
 - **`sw.js`:** cachea el shell (`./`, `index.html`, `manifest.webmanifest`,
   iconos) con `cache.add` individual —si un recurso falta, la instalación no
   falla—. Estrategia:
@@ -246,14 +316,19 @@ conectar) no cuentan como activos.
   - Treadmill Data: ejemplo del SIG (`1234 m`), paquete con velocidad media
     (offset distinto), paquete con More Data (sin velocidad), paquete sin bit de
     distancia y paquete truncado.
-- **Automáticas:** `node test/app.test.js` ejecuta el `<script>` de `index.html`
-  con un DOM falso y prueba además la distancia real (base, pausa, reanudación,
-  reset del contador de la cinta), el orden `Request Control` → comando, la
-  codificación de `Set Target Speed` y las transiciones de estado
-  (Iniciar/Pausar/Reanudar/Detener/fin).
+  - packs de sonido: los cuatro temas definen los siete eventos con notas válidas.
+- **Automáticas:** `node test/app.test.js` extrae el bloque `<script>` principal de
+  `index.html` (el mini script del `<head>` no se ejecuta) y lo ejecuta con un DOM
+  falso y un `AudioContext` simulado. Prueba además la distancia real (base, pausa,
+  reanudación, reset del contador de la cinta), el orden `Request Control` →
+  comando, la codificación de `Set Target Speed`, las transiciones de estado
+  (Iniciar/Pausar/Reanudar/Detener/fin), la aplicación y persistencia de tema y
+  sonido, los packs de notas (nivel arcade = 6 notas cuadradas, silencio = 0,
+  chiptune usa el pack arcade) y la puntuación/niveles (nivel 2 al tramo 5).
+  También comprueba que el tema guardado se lee antes de `<main>`.
 - Pruebas manuales pendientes: conexión con cinta real, aceptación/rechazo de
   comandos, comportamiento tras desconexión, reanudación tras pausa (km correctos),
-  instalación PWA en Chrome Android.
+  instalación PWA en Chrome Android y revisión visual de los cuatro temas en móvil.
 
 ## 10. Riesgos y mejoras conocidas
 
@@ -266,8 +341,9 @@ conectar) no cuentan como activos.
    El `uint24` envuelve a 16.777 km (irrelevante en sesiones de 1 h); si el
    contador se reinicia, se re-basa y puede perder hasta esa lectura. Si la cinta
    no emite `0x2ACD`, solo se muestra la estimada.
-3. **Sin persistencia:** si se recarga o el sistema mata la pestaña se pierde la
-   conexión y el progreso en curso.
+3. **Sin persistencia de entrenamiento:** si se recarga o el sistema mata la
+   pestaña se pierde la conexión y el progreso en curso. Solo se conservan el tema
+   y el sonido elegidos (localStorage).
 4. **PWA vs. Bluetooth en iOS:** instalable solo en Chromium/Android; en iOS se usa
    como web normal (sin BLE).
 5. **El timer usa `Date.now()`** con intervalo de 250 ms: precisión de tramo y km
@@ -279,4 +355,10 @@ conectar) no cuentan como activos.
    por red (no queda obsoleto), pero los iconos/manifest pueden quedarse en caché
    hasta el siguiente cambio de versión.
 9. **Audio:** si el navegador bloquea el `AudioContext` pese al gesto de usuario,
-   los beeps se pierden en silencio; el entrenamiento no se ve afectado.
+   los sonidos se pierden en silencio; el entrenamiento no se ve afectado. Los
+   packs se programan muy juntos (notas de 60–500 ms y hasta 8 simultáneas): con
+   el móvil en silencio o con auriculares de baja calidad puede notarse
+   entrecortado.
+10. **Fuentes pixel en CDN:** si Google Fonts no carga (offline o bloqueo), los
+    temas retro caen a la monoespaciada del sistema y pierden parte de la
+    estética; el layout y los colores se mantienen.

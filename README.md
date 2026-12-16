@@ -9,6 +9,8 @@ Entrenamiento por intervalos para cinta de correr por BLE (FTMS), sin build:
   si la cinta los envía (`0x2ACD`), los km reales.
 - Pausa (sin parar la cinta) y Detener (para la cinta y reinicia).
 - Al terminar manda parar a la cinta. Mantiene la pantalla encendida durante la sesión.
+- Cuatro temas visuales (Océano, Arcade, Game Boy, RPG) con sonidos propios, puntos y
+  niveles; el engranaje de la cabecera cambia aspecto y sonido.
 - PWA instalable en Android (manifest + service worker).
 
 ## Uso
@@ -25,7 +27,8 @@ Al desplegar cambios en los archivos del shell, subir `CACHE` en `sw.js`.
 node test/app.test.js
 ```
 
-Ejecuta el script de `index.html` con un DOM falso: selfCheck, distancia de la cinta,
-pausa/reanudación, orden de comandos FTMS y transiciones de estado.
+Ejecuta el script principal de `index.html` con un DOM falso: selfCheck, distancia de
+la cinta, pausa/reanudación, orden de comandos FTMS, transiciones de estado, temas,
+packs de sonido y puntuación.
 
 La especificación completa está en `specs.md`.

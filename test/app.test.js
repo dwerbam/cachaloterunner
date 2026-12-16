@@ -1,6 +1,7 @@
-// Pruebas del script de index.html sin navegador: extrae el bloque <script>,
-// lo ejecuta con un DOM falso y comprueba selfCheck, distancia de la cinta,
-// pausa/reanudación, orden de comandos FTMS y la máquina de estados.
+// Pruebas del script de index.html sin navegador: extrae el bloque <script>
+// principal, lo ejecuta con un DOM falso y comprueba selfCheck, distancia de la
+// cinta, pausa/reanudación, orden de comandos FTMS, la máquina de estados,
+// los temas/sonidos y la puntuación.
 //
 //   node test/app.test.js
 const fs = require('fs');
@@ -10,11 +11,17 @@ const vm = require('vm');
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const blocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-if (blocks.length !== 1) {
-  console.error('FALLO: index.html debe tener un único bloque <script> inline (tiene ' + blocks.length + ')');
+const main = blocks.filter(b => b[1].includes('FTMS_SERVICE'));
+if (main.length !== 1) {
+  console.error('FALLO: index.html debe tener un único bloque <script> principal (tiene ' + main.length + ')');
   process.exit(1);
 }
-const code = blocks[0][1];
+// el tema guardado se aplica antes del primer pintado (script del <head>)
+if (html.indexOf("localStorage.getItem('cr.theme')") > html.indexOf('<main')) {
+  console.error('FALLO: el tema guardado debe aplicarse antes de <main>');
+  process.exit(1);
+}
+const code = main[0][1];
 
 function makeEl() {
   return {
@@ -23,16 +30,45 @@ function makeEl() {
     classList: { add() {}, remove() {}, toggle() {} },
     addEventListener() {},
     querySelector: () => ({ outerHTML: '<svg></svg>' }),
+    querySelectorAll: () => [],
   };
 }
 const els = {};
+const store = {};
+const meta = { content: '', setAttribute(k, v) { this[k] = v; } };
 const document = {
   getElementById: id => (els[id] ||= makeEl()),
+  querySelector: sel => (sel.includes('theme-color') ? meta : null),
   addEventListener() {},
   body: { classList: { add() {}, remove() {}, toggle() {} } },
+  documentElement: { dataset: {} },
 };
+const localStorage = {
+  getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+  setItem: (k, v) => { store[k] = String(v); },
+  removeItem: k => { delete store[k]; },
+};
+
+// AudioContext falso: registra cada oscilador programado.
+const tones = [];
+class FakeAudioContext {
+  constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; }
+  resume() { this.state = 'running'; }
+  createOscillator() {
+    const osc = {
+      type: '', freq: 0,
+      frequency: { setValueAtTime(f) { osc.freq = f; } },
+      connect() {}, start() { tones.push(osc); }, stop() {},
+    };
+    return osc;
+  }
+  createGain() {
+    return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} };
+  }
+}
 const ctx = {
   document,
+  localStorage,
   console: { log() {}, error() {} },
   navigator: {},
   matchMedia: () => ({ matches: false }),
@@ -40,7 +76,8 @@ const ctx = {
   clearTimeout() {},
   setInterval: () => 1,
   clearInterval() {},
-  DataView, Uint8Array, Math, Date, Promise,
+  AudioContext: FakeAudioContext,
+  DataView, Uint8Array, Math, Date, Promise, Object,
 };
 ctx.window = ctx;
 vm.createContext(ctx);
@@ -49,6 +86,39 @@ let failures = 0;
 const ok = (cond, msg) => { if (cond) return; console.error('FALLO:', msg); failures++; };
 
 vm.runInContext(code, ctx); // selfCheck() corre al cargar
+
+// ---- temas y packs de sonido ----
+ok(vm.runInContext('theme', ctx) === 'classic', 'tema por defecto');
+ok(store['cr.theme'] === 'classic' && store['cr.sound'] === 'auto', 'preferencias guardadas al cargar');
+
+vm.runInContext('applyTheme("arcade")', ctx);
+ok(document.documentElement.dataset.theme === 'arcade', 'arcade aplica data-theme');
+ok(store['cr.theme'] === 'arcade', 'tema persistido');
+ok(meta.content === '#05010d', 'theme-color del tema arcade: ' + meta.content);
+
+vm.runInContext('applyTheme("gameboy")', ctx);
+ok(document.documentElement.dataset.theme === 'gameboy', 'game boy aplica data-theme');
+vm.runInContext('applyTheme("classic")', ctx);
+ok(!('theme' in document.documentElement.dataset), 'el tema clásico quita data-theme');
+
+tones.length = 0;
+vm.runInContext('ensureAudio(); applyTheme("arcade"); sound = "auto"; play("level")', ctx);
+ok(tones.length === 6, 'nivel arcade = 6 notas (1-UP): ' + tones.length);
+ok(Math.abs(tones[0].freq - 659.3) < 0.1 && tones[0].type === 'square',
+  'primera nota del 1-UP: ' + tones[0].freq + ' ' + tones[0].type);
+
+tones.length = 0;
+vm.runInContext('sound = "off"; play("level")', ctx);
+ok(tones.length === 0, 'silencio no programa notas');
+
+tones.length = 0;
+vm.runInContext('applyTheme("classic"); sound = "chiptune"; play("level")', ctx);
+ok(tones.length === 6 && tones[0].type === 'square', 'chiptune usa el pack arcade con cualquier tema');
+
+tones.length = 0;
+vm.runInContext('applySound("auto", false); applyTheme("classic"); play("finish")', ctx);
+ok(tones.length === 5, 'fanfarria final del tema clásico: ' + tones.length);
+vm.runInContext('applyTheme("classic"); applySound("auto", false)', ctx);
 
 // Paquete Treadmill Data (0x2ACD) con Flags + campos opcionales + distancia uint24
 function packet(metres, { speed = true, avg = false } = {}) {
@@ -171,6 +241,19 @@ const kmText = () => els.kmReal.textContent;
   await vm.runInContext('setSpeed(5.4)', ctx);
   ok(JSON.stringify(ctx.writes[0]) === '[2,28,2]', 'setSpeed 5.4 = 540 (0x021C): ' + JSON.stringify(ctx.writes[0]));
 
+  // ---- puntuación y niveles ----
+  await vm.runInContext('start()', ctx);
+  ok(String(els.score.textContent) === '0', 'puntos a 0 al iniciar: ' + els.score.textContent);
+  vm.runInContext('pausedElapsed = 121; runStart = Date.now(); tick()', ctx);
+  ok(String(els.score.textContent) === '120', 'puntos en el tramo rápido (100 + 2 min): ' + els.score.textContent);
+  vm.runInContext('pausedElapsed = 361; runStart = Date.now(); tick()', ctx);
+  ok(vm.runInContext('lastSpeedIdx', ctx) === 4, 'salto al tramo 5');
+  ok(vm.runInContext('level', ctx) === 2, 'nivel 2 tras 4 tramos: ' + vm.runInContext('level', ctx));
+  ok(els.levelUp.textContent === 'NIVEL 2', 'aviso de nivel: ' + els.levelUp.textContent);
+  ok(String(els.score.textContent) === '460', 'puntos con 4 tramos y 6 min: ' + els.score.textContent);
+  vm.runInContext('stopSession("test")', ctx);
+  ok(els.score.textContent === '0' && vm.runInContext('level', ctx) === 1, 'Detener resetea puntos y nivel');
+
   // ---- fin de sesión ----
   await vm.runInContext('start()', ctx);
   vm.runInContext('pausedElapsed = totalSeconds; runStart = Date.now(); tick()', ctx);
@@ -182,5 +265,5 @@ const kmText = () => els.kmReal.textContent;
     console.error(failures + ' fallo(s)');
     process.exit(1);
   }
-  console.log('OK: selfCheck, distancia de cinta, pausa/reanudación, comandos y estados');
+  console.log('OK: selfCheck, distancia de cinta, pausa/reanudación, comandos y estados, temas/sonidos y puntuación');
 })();

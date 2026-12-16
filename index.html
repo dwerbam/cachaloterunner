@@ -7,11 +7,18 @@
 <title>cachaloterunner</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;800&family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script>
+  // aplica el tema guardado antes del primer pintado (evita el parpadeo)
+  try {
+    const t = localStorage.getItem('cr.theme');
+    if (t && t !== 'classic') document.documentElement.dataset.theme = t;
+  } catch (e) {}
+</script>
 <style>
   :root {
     color-scheme: dark;
@@ -142,6 +149,173 @@
     *, *::before, *::after { animation-duration:.001ms !important; animation-iteration-count:1 !important; }
     .bar i, .dial, .scene::after { transition:none; }
   }
+
+  /* --- engranaje de ajustes --- */
+  header { position:relative; }
+  .gear { position:absolute; right:0; top:-4px; width:42px; height:42px; min-height:42px; padding:0; border-radius:50%; }
+  .gear svg { width:20px; height:20px; }
+
+  /* --- aviso de subida de nivel --- */
+  #levelUp { position:fixed; inset:0; z-index:6; display:grid; place-items:center; padding:24px;
+    pointer-events:none; opacity:0; transition:opacity .18s ease; text-align:center;
+    font-family:'Press Start 2P', ui-monospace, monospace; font-size:clamp(16px, 5.4vw, 26px);
+    line-height:1.7; letter-spacing:1px; color:#eafcff;
+    text-shadow:3px 3px 0 #000, 0 0 22px rgba(79,209,255,.9);
+    background:radial-gradient(55% 40% at 50% 50%, rgba(4,18,31,.82), transparent 75%);
+  }
+  #levelUp.show { opacity:1; animation:pop .32s cubic-bezier(.2,1.6,.4,1); }
+  @keyframes pop { from { transform:scale(.72); } to { transform:scale(1); } }
+
+  /* --- diálogo de ajustes --- */
+  dialog.settings { width:min(92vw, 380px); padding:0; border:0; background:transparent; color:var(--txt); }
+  dialog.settings::backdrop { background:rgba(2,6,14,.72); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); }
+  .settings-card { display:flex; flex-direction:column; gap:10px; padding:16px; border-radius:18px;
+    background:var(--card); border:1px solid var(--line);
+    box-shadow:0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.05);
+    backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); }
+  .settings-card h2 { margin:0 0 2px; font-size:15px; font-weight:700; }
+  .settings-label { margin:6px 0 0; font-size:10.5px; letter-spacing:1.4px; text-transform:uppercase; color:var(--dim); }
+  .settings-seg { flex-wrap:wrap; }
+  .settings-seg button { flex:1 1 44%; font-size:12px; }
+  .settings-card > button[type="submit"] { margin-top:8px; min-height:48px; }
+
+  /* ================= TEMA ARCADE (CRT) ================= */
+  html[data-theme="arcade"] {
+    --abyss:#05010d; --card:rgba(13,4,30,.9); --line:#2de2ff;
+    --txt:#eafcff; --dim:#7fd8ff; --slow:#2de2ff; --fast:#ff3ea5;
+    --ui:'Press Start 2P', ui-monospace, monospace; --num:'VT323', ui-monospace, monospace;
+  }
+  html[data-theme="arcade"] body { background:#05010d; font-family:var(--ui); }
+  html[data-theme="arcade"] .scene { background:#05010d; }
+  html[data-theme="arcade"] .scene::before { content:''; position:absolute; inset:0; pointer-events:none;
+    background:
+      repeating-linear-gradient(0deg, rgba(0,0,0,.5) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg, rgba(45,226,255,.06) 0 1px, transparent 1px 44px),
+      repeating-linear-gradient(0deg, rgba(45,226,255,.06) 0 1px, transparent 1px 44px);
+  }
+  html[data-theme="arcade"] .scene::after {
+    background: radial-gradient(60% 42% at 50% 0%, rgba(255,62,165,.16), transparent 70%),
+                radial-gradient(55% 40% at 12% 100%, rgba(45,226,255,.16), transparent 70%);
+  }
+  html[data-theme="arcade"] .whale { opacity:.08; }
+  html[data-theme="arcade"] .wave { opacity:.08; }
+  html[data-theme="arcade"] .bubbles { display:none; }
+  html[data-theme="arcade"] header svg, html[data-theme="arcade"] .gear svg { color:var(--fast); }
+  html[data-theme="arcade"] h1 { font-size:13px; letter-spacing:1px; text-transform:uppercase; text-shadow:0 0 14px rgba(45,226,255,.8); }
+  html[data-theme="arcade"] .sub { font-size:8px; line-height:1.9; letter-spacing:0; }
+  html[data-theme="arcade"] .card { border-radius:0; border:2px solid var(--line); box-shadow:6px 6px 0 rgba(45,226,255,.16); }
+  html[data-theme="arcade"] button { border-radius:0; border:2px solid var(--line); background:#130727;
+    font-family:var(--ui); font-size:9px; text-transform:uppercase; letter-spacing:.4px; box-shadow:4px 4px 0 rgba(45,226,255,.22); }
+  html[data-theme="arcade"] button svg { width:14px; height:14px; }
+  html[data-theme="arcade"] button:active:not(:disabled) { transform:translate(2px,2px); box-shadow:2px 2px 0 rgba(45,226,255,.22); }
+  html[data-theme="arcade"] button.go { background:linear-gradient(180deg,#ff62b6,#c0157a); border-color:#ffb3dd; color:#1a0010; box-shadow:4px 4px 0 #5c0a3b; }
+  html[data-theme="arcade"] button.stop { background:#2b0616; border-color:#ff3ea5; color:#ffb4d4; }
+  html[data-theme="arcade"] .seg button.on { background:linear-gradient(180deg,#59ecff,#0a9cb8); border-color:#c8f8ff; color:#001014; }
+  html[data-theme="arcade"] .dial { border-radius:4px; box-shadow:0 0 36px -6px var(--ring), inset 0 0 0 2px rgba(45,226,255,.2); }
+  html[data-theme="arcade"] .dial::before { background:#0a0318; border-color:rgba(45,226,255,.28); }
+  html[data-theme="arcade"] .speed { font-family:var(--num); font-size:clamp(64px,20vw,96px); letter-spacing:0; text-shadow:0 0 22px rgba(45,226,255,.7); }
+  html[data-theme="arcade"] .speed small { font-size:7px; letter-spacing:2px; }
+  html[data-theme="arcade"] .delta { font-size:8px; line-height:1.9; }
+  html[data-theme="arcade"] .metric b, html[data-theme="arcade"] .dists b { font-family:var(--num); font-size:26px; }
+  html[data-theme="arcade"] .metric span, html[data-theme="arcade"] .dists > div { font-size:6.5px; line-height:1.9; letter-spacing:.5px; }
+  html[data-theme="arcade"] .status { font-size:8px; line-height:1.9; }
+  html[data-theme="arcade"] .bar { height:9px; border-radius:0; border:1px solid var(--line); background:#120726; }
+  html[data-theme="arcade"] .bar i { border-radius:0; background:repeating-linear-gradient(90deg, var(--slow) 0 7px, transparent 7px 9px); }
+  html[data-theme="arcade"] #levelUp { color:#fff; text-shadow:3px 3px 0 #000, 0 0 24px rgba(255,62,165,.9); }
+  html[data-theme="arcade"] .settings-card { border-radius:0; box-shadow:6px 6px 0 rgba(45,226,255,.2); }
+
+  /* ================= TEMA GAME BOY (DMG) ================= */
+  html[data-theme="gameboy"] {
+    --abyss:#8bac0f; --card:#9bbc0f; --line:#306230;
+    --txt:#0f380f; --dim:#306230; --slow:#306230; --fast:#0f380f;
+    --ui:'Press Start 2P', ui-monospace, monospace; --num:'Press Start 2P', ui-monospace, monospace;
+  }
+  html[data-theme="gameboy"] body { background:#8bac0f; color:var(--txt); font-family:var(--ui); }
+  html[data-theme="gameboy"] .scene { background:#8bac0f; }
+  html[data-theme="gameboy"] .scene::before { content:''; position:absolute; inset:0; opacity:.55;
+    background-image:radial-gradient(#7f9e0c 1px, transparent 1px); background-size:4px 4px; }
+  html[data-theme="gameboy"] .scene::after { background:none; }
+  html[data-theme="gameboy"] .whale, html[data-theme="gameboy"] .wave, html[data-theme="gameboy"] .bubbles { display:none; }
+  html[data-theme="gameboy"] header svg, html[data-theme="gameboy"] .gear svg { color:var(--txt); }
+  html[data-theme="gameboy"] h1 { font-size:12px; letter-spacing:0; text-transform:uppercase; }
+  html[data-theme="gameboy"] .sub { font-size:8px; line-height:1.9; }
+  html[data-theme="gameboy"] .card { border-radius:0; background:var(--card); border:4px solid var(--line); box-shadow:4px 4px 0 #306230; }
+  html[data-theme="gameboy"] button { border-radius:0; border:3px solid var(--txt); background:#8bac0f; color:var(--txt);
+    font-family:var(--ui); font-size:9px; text-transform:uppercase; box-shadow:3px 3px 0 #306230; }
+  html[data-theme="gameboy"] button svg { width:14px; height:14px; }
+  html[data-theme="gameboy"] button:active:not(:disabled) { transform:translate(2px,2px); box-shadow:1px 1px 0 #306230; }
+  html[data-theme="gameboy"] button.go { background:#306230; border-color:#0f380f; color:#9bbc0f; box-shadow:3px 3px 0 #0f380f; }
+  html[data-theme="gameboy"] button.stop { background:#9bbc0f; border-color:#0f380f; color:#0f380f; }
+  html[data-theme="gameboy"] .seg button.on { background:#306230; border-color:#0f380f; color:#9bbc0f; }
+  html[data-theme="gameboy"] .dial { box-shadow:none;
+    background:conic-gradient(from -90deg, var(--ring) calc(var(--p) * 1%), rgba(15,56,15,.22) 0); }
+  html[data-theme="gameboy"] .dial::before { background:#9bbc0f; border:4px solid #306230; }
+  html[data-theme="gameboy"] .speed { font-size:clamp(34px,11vw,48px); text-shadow:none; }
+  html[data-theme="gameboy"] .speed small { font-size:6px; letter-spacing:1px; }
+  html[data-theme="gameboy"] .delta { font-size:7px; line-height:1.9; }
+  html[data-theme="gameboy"] .metric { background:#8bac0f; border-color:#306230; }
+  html[data-theme="gameboy"] .dists > div { background:#8bac0f; border-color:#306230; }
+  html[data-theme="gameboy"] .metric b { font-size:12px; }
+  html[data-theme="gameboy"] .dists b { font-size:11px; }
+  html[data-theme="gameboy"] .metric span, html[data-theme="gameboy"] .dists > div { font-size:7px; line-height:1.9; }
+  html[data-theme="gameboy"] .status { font-size:8px; line-height:1.9; }
+  html[data-theme="gameboy"] .status.ok { color:#0f380f; }
+  html[data-theme="gameboy"] .status.err { color:#7a0f0f; }
+  html[data-theme="gameboy"] .settings-label { color:#0f380f; }
+  html[data-theme="gameboy"] body.paused .dists b { color:#0f380f; }
+  html[data-theme="gameboy"] body.paused .dists > div { border-color:#0f380f; background:#8bac0f; }
+  html[data-theme="gameboy"] .bar { height:10px; border:2px solid var(--line); border-radius:0; background:#9bbc0f; }
+  html[data-theme="gameboy"] .bar i { border-radius:0; background:repeating-linear-gradient(90deg, #0f380f 0 6px, transparent 6px 8px); }
+  html[data-theme="gameboy"] #levelUp { color:#0f380f; text-shadow:2px 2px 0 #9bbc0f;
+    background:radial-gradient(55% 40% at 50% 50%, rgba(155,188,15,.92), transparent 75%); }
+  html[data-theme="gameboy"] .settings-card { border-radius:0; box-shadow:6px 6px 0 #306230; }
+  html[data-theme="gameboy"] dialog.settings::backdrop { background:rgba(15,56,15,.6); }
+
+  /* ================= TEMA RPG (16 bits) ================= */
+  html[data-theme="rpg"] {
+    --abyss:#0a1024; --card:#17213c; --line:#c9d8ff;
+    --txt:#f2f6ff; --dim:#a8b8dd; --slow:#59d8ff; --fast:#ffd35c;
+    --ui:'Press Start 2P', ui-monospace, monospace; --num:'VT323', ui-monospace, monospace;
+  }
+  html[data-theme="rpg"] body { background:#0a1024; font-family:var(--ui); }
+  html[data-theme="rpg"] .scene { background:radial-gradient(80% 60% at 50% 0%, #1d2d59, #0a1024 72%); }
+  html[data-theme="rpg"] .scene::before { content:''; position:absolute; inset:0; opacity:.7;
+    background-image:
+      radial-gradient(1px 1px at 12% 18%, #fff, transparent),
+      radial-gradient(1px 1px at 82% 12%, #cfe0ff, transparent),
+      radial-gradient(1px 1px at 30% 32%, #9fc0ff, transparent),
+      radial-gradient(1px 1px at 68% 26%, #fff, transparent),
+      radial-gradient(1px 1px at 47% 9%, #dbe7ff, transparent),
+      radial-gradient(1px 1px at 91% 40%, #bcd2ff, transparent);
+  }
+  html[data-theme="rpg"] .scene::after { background:radial-gradient(60% 45% at 50% 100%, rgba(89,216,255,.12), transparent 70%); }
+  html[data-theme="rpg"] .whale { opacity:.07; }
+  html[data-theme="rpg"] .wave, html[data-theme="rpg"] .bubbles { display:none; }
+  html[data-theme="rpg"] header svg, html[data-theme="rpg"] .gear svg { color:var(--fast); }
+  html[data-theme="rpg"] h1 { font-size:12px; letter-spacing:0; color:var(--fast); text-shadow:2px 2px 0 #000; }
+  html[data-theme="rpg"] .sub { font-size:8px; line-height:1.9; }
+  html[data-theme="rpg"] .card { border-radius:4px; border:2px solid #e8eeff; background:var(--card);
+    box-shadow:0 0 0 2px #0a1024, inset 0 0 0 2px #0a1024, 0 10px 0 -4px rgba(0,0,0,.55); }
+  html[data-theme="rpg"] button { border-radius:3px; border:2px solid var(--line); background:#1f2c4e; color:var(--txt);
+    font-family:var(--ui); font-size:8px; text-transform:uppercase; box-shadow:3px 3px 0 #070c18; }
+  html[data-theme="rpg"] button svg { width:14px; height:14px; }
+  html[data-theme="rpg"] button:active:not(:disabled) { transform:translate(1px,1px); box-shadow:2px 2px 0 #070c18; }
+  html[data-theme="rpg"] button.go { background:linear-gradient(180deg,#2f9e44,#1c6b2d); border-color:#8ef7a0; color:#f2fff5; }
+  html[data-theme="rpg"] button.stop { background:#3a1220; border-color:#ff8fa3; color:#ffc9d4; }
+  html[data-theme="rpg"] .seg button.on { background:linear-gradient(180deg,#ffd35c,#c99a1f); border-color:#fff0c2; color:#241800; }
+  html[data-theme="rpg"] .dial::before { background:#0f1830; border-color:#2b3a63; }
+  html[data-theme="rpg"] .speed { font-family:var(--num); font-size:clamp(60px,19vw,92px); text-shadow:2px 2px 0 #000, 0 0 20px rgba(89,216,255,.5); }
+  html[data-theme="rpg"] .speed small { font-size:6.5px; }
+  html[data-theme="rpg"] .delta { font-size:8px; line-height:1.9; }
+  html[data-theme="rpg"] .metric b, html[data-theme="rpg"] .dists b { font-family:var(--num); font-size:25px; }
+  html[data-theme="rpg"] .metric span, html[data-theme="rpg"] .dists > div { font-size:6px; line-height:1.9; }
+  html[data-theme="rpg"] .metric, html[data-theme="rpg"] .dists > div { background:rgba(10,16,32,.5); border-color:#2b3a63; }
+  html[data-theme="rpg"] .status { font-size:8px; line-height:1.9; }
+  html[data-theme="rpg"] .bar { height:9px; border-radius:2px; border:1px solid #2b3a63; }
+  html[data-theme="rpg"] .bar i { border-radius:2px; background:linear-gradient(180deg,#8ef7a0,#2f9e44); }
+  html[data-theme="rpg"] #levelUp { color:#fff; text-shadow:3px 3px 0 #000, 0 0 26px rgba(255,211,92,.9); }
+  html[data-theme="rpg"] .settings-card { border-radius:4px; border-color:#e8eeff;
+    box-shadow:0 0 0 2px #0a1024, inset 0 0 0 2px #0a1024; }
 </style>
 </head>
 <body>
@@ -168,6 +342,9 @@
   <header>
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 13.5c1-3.8 4.4-6 8.3-5.4 2.6.4 4.4 1.8 6.2 3 1.5.9 2.9.9 4.3.2-.3 1.6-.2 2.7.2 3.9-1.6-.5-3-.5-4.5.2-1.8.9-3.6 1.4-5.9 1.4-4.2 0-7.6-1.5-8.6-3.3z"/><circle cx="5.4" cy="11.6" r=".8" fill="#04121f"/></svg>
     <h1>cachaloterunner</h1>
+    <button id="settingsBtn" class="gear" aria-label="Ajustes" title="Ajustes">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.3a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.7 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.7 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.7a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.7a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.3 9c.2.6.73 1.03 1.36 1.03H21a2 2 0 1 1 0 4h-.09c-.63 0-1.16.43-1.51 1z"/></svg>
+    </button>
   </header>
   <p class="sub" id="phase">5.4 km/h · 2 min &nbsp;→&nbsp; 8.6 km/h · 1 min &nbsp;·&nbsp; repetir</p>
 
@@ -201,6 +378,7 @@
       <div class="metrics">
         <div class="metric"><b id="left">00:00</b><span>restante</span></div>
         <div class="metric"><b id="cycles">0/0</b><span>tramo</span></div>
+        <div class="metric"><b id="score">0</b><span>puntos</span></div>
       </div>
       <div class="dists">
         <div><b id="kmEst">0,00</b>km estimados</div>
@@ -224,6 +402,31 @@
   </div>
 </main>
 
+<div id="levelUp" aria-live="polite"></div>
+
+<dialog id="settings" class="settings" aria-label="Ajustes">
+  <form method="dialog" class="settings-card">
+    <h2>Ajustes</h2>
+
+    <p class="settings-label">Aspecto</p>
+    <div class="seg settings-seg" id="themeSeg">
+      <button type="button" data-value="classic">Océano</button>
+      <button type="button" data-value="arcade">Arcade</button>
+      <button type="button" data-value="gameboy">Game Boy</button>
+      <button type="button" data-value="rpg">RPG</button>
+    </div>
+
+    <p class="settings-label">Sonido</p>
+    <div class="seg settings-seg" id="soundSeg">
+      <button type="button" data-value="auto" class="on">Tema</button>
+      <button type="button" data-value="chiptune">Chiptune</button>
+      <button type="button" data-value="off">Silencio</button>
+    </div>
+
+    <button type="submit" value="close" class="go">Cerrar</button>
+  </form>
+</dialog>
+
 <script>
 // FTMS (Fitness Machine Service)
 const FTMS_SERVICE = 0x1826;
@@ -236,6 +439,7 @@ const PROGRAM = [
 ];
 const REASSERT_MS = 15000;
 const START_DELAY_MS = 1500;
+const LEVEL_EVERY = 4; // tramos completados por nivel
 
 function buildSchedule(minutes, program = PROGRAM) {
   let left = Math.round(minutes * 60);
@@ -310,6 +514,14 @@ let lastRawKm = 0;    // última distancia total notificada por la cinta
 // audio: un único contexto, creado/resumido en el click de Iniciar
 let audioCtx = null;
 
+// gamificación
+let level = 1;          // nivel actual (sube cada LEVEL_EVERY tramos)
+let levelTimer = null;  // oculta el aviso de nivel
+
+// preferencias: solo tema y sonido (no hay datos de entrenamiento)
+let theme = 'classic';
+let sound = 'auto';
+
 function setStatus(msg, cls = '') {
   const el = $('status');
   el.textContent = msg;
@@ -330,21 +542,157 @@ function ensureAudio() {
   } catch (e) { audioCtx = null; }
 }
 
-function beep(freq) {
+function tone(freq, dur, type = 'square', gain = 0.07, delay = 0) {
   try {
     if (!audioCtx) return;
-    const now = audioCtx.currentTime;
+    const t = audioCtx.currentTime + delay;
     const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, now);
-    gain.gain.setValueAtTime(0.12, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(now + 0.5);
+    const vol = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    vol.gain.setValueAtTime(0.0001, t);
+    vol.gain.exponentialRampToValueAtTime(gain, t + 0.012);
+    vol.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(vol);
+    vol.connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
   } catch (e) { /* audio no disponible: no rompe el entrenamiento */ }
+}
+
+// Notas (Hz) de los packs.
+const N = { A3:220, B3:246.9, B5:987.8, C4:261.6, D4:293.7, E4:329.6, G4:392, A4:440,
+  C5:523.3, D5:587.3, E5:659.3, G5:784, A5:880, C6:1046.5, D6:1174.7, E6:1318.5, G6:1568 };
+
+// Cada pack es una lista de notas [Hz, duración, forma, volumen, retardo].
+// Eventos: start (inicio), boost (pasa a rápido), ease (vuelve a lento),
+// coin (ciclo completado), level (sube de nivel), finish (meta), pause.
+const SOUND_PACKS = {
+  classic: {
+    start:  [[N.A4,.14,'sine',.08,0],[N.E5,.22,'sine',.08,.12]],
+    boost:  [[N.C5,.11,'sine',.08,0],[N.E5,.11,'sine',.08,.1],[N.G5,.24,'sine',.08,.2]],
+    ease:   [[N.E4,.14,'sine',.07,0],[N.C4,.2,'sine',.07,.12]],
+    coin:   [[N.C6,.08,'sine',.08,0],[N.E6,.24,'sine',.08,.08]],
+    level:  [[N.C5,.13,'sine',.09,0],[N.E5,.13,'sine',.09,.13],[N.G5,.13,'sine',.09,.26],[N.C6,.34,'sine',.09,.39]],
+    finish: [[N.C5,.13,'sine',.09,0],[N.E5,.13,'sine',.09,.13],[N.G5,.13,'sine',.09,.26],[N.C6,.2,'sine',.09,.39],[N.E6,.5,'sine',.09,.6]],
+    pause:  [[N.E4,.18,'sine',.07,0]],
+  },
+  arcade: {
+    start:  [[N.C5,.08,'square',.06,0],[N.G5,.08,'square',.06,.08],[N.C6,.18,'square',.06,.16]],
+    boost:  [[N.E5,.07,'square',.06,0],[N.G5,.07,'square',.06,.07],[N.C6,.07,'square',.06,.14],[N.E6,.16,'square',.06,.21]],
+    ease:   [[N.C5,.07,'square',.05,0],[N.G4,.07,'square',.05,.07],[N.C4,.13,'square',.05,.14]],
+    coin:   [[N.B5,.06,'square',.07,0],[N.E6,.2,'square',.07,.06]],
+    // subida de nivel tipo "1-UP"
+    level:  [[N.E5,.1,'square',.07,0],[N.G5,.1,'square',.07,.1],[N.E6,.1,'square',.07,.2],
+             [N.C6,.1,'square',.07,.3],[N.D6,.1,'square',.07,.4],[N.G6,.32,'square',.07,.5]],
+    finish: [[N.C5,.1,'square',.07,0],[N.E5,.1,'square',.07,.1],[N.G5,.1,'square',.07,.2],
+             [N.C6,.1,'square',.07,.3],[N.G5,.1,'square',.07,.4],[N.C6,.12,'square',.07,.5],
+             [N.E6,.42,'square',.07,.62]],
+    pause:  [[N.G4,.09,'square',.05,0],[N.C4,.14,'square',.05,.09]],
+  },
+  gameboy: {
+    start:  [[N.G4,.1,'square',.06,0],[N.C5,.1,'square',.06,.1],[N.E5,.2,'square',.06,.2]],
+    boost:  [[N.A4,.1,'square',.06,0],[N.D5,.1,'square',.06,.1],[N.E5,.1,'square',.06,.2],[N.A5,.2,'square',.06,.3]],
+    ease:   [[N.E4,.12,'square',.05,0],[N.A3,.18,'square',.05,.12]],
+    coin:   [[N.A5,.08,'square',.07,0],[N.D6,.22,'square',.07,.08]],
+    level:  [[N.A4,.11,'square',.07,0],[N.D5,.11,'square',.07,.11],[N.E5,.11,'square',.07,.22],[N.A5,.3,'square',.07,.33]],
+    finish: [[N.A4,.11,'square',.07,0],[N.D5,.11,'square',.07,.11],[N.E5,.11,'square',.07,.22],
+             [N.A5,.11,'square',.07,.33],[N.E5,.11,'square',.07,.44],[N.A5,.11,'square',.07,.55],
+             [N.D6,.42,'square',.07,.66]],
+    pause:  [[N.E4,.13,'square',.05,0],[N.B3,.17,'square',.05,.13]],
+  },
+  rpg: {
+    start:  [[N.C5,.13,'triangle',.09,0],[N.G5,.22,'triangle',.09,.12]],
+    boost:  [[N.C5,.1,'square',.06,0],[N.E5,.1,'square',.06,.1],[N.G5,.1,'square',.06,.2],[N.C6,.26,'triangle',.09,.3]],
+    ease:   [[N.G4,.14,'triangle',.08,0],[N.D4,.2,'triangle',.08,.13]],
+    coin:   [[N.C6,.07,'square',.07,0],[N.G6,.22,'triangle',.09,.07]],
+    level:  [[N.C5,.14,'triangle',.09,0],[N.E5,.14,'triangle',.09,.14],[N.G5,.14,'triangle',.09,.28],
+             [N.C6,.14,'square',.07,.42],[N.E6,.4,'triangle',.09,.56]],
+    finish: [[N.C5,.12,'triangle',.09,0],[N.E5,.12,'triangle',.09,.12],[N.G5,.12,'triangle',.09,.24],
+             [N.C6,.12,'square',.07,.36],[N.E6,.12,'triangle',.09,.48],[N.C6,.12,'square',.07,.6],
+             [N.E6,.12,'triangle',.09,.72],[N.G6,.5,'triangle',.09,.84]],
+    pause:  [[N.G4,.16,'triangle',.08,0]],
+  },
+};
+
+// "auto" usa el pack del tema; "chiptune" fuerza el pack arcade; "off" silencia.
+function play(name) {
+  if (sound === 'off') return;
+  const pack = sound === 'chiptune' ? SOUND_PACKS.arcade : (SOUND_PACKS[theme] || SOUND_PACKS.classic);
+  const notes = pack[name];
+  if (!notes) return;
+  for (const [freq, dur, type, gain, delay] of notes) tone(freq, dur, type, gain, delay);
+}
+
+// --- tema y sonido (preferencias en localStorage) ---
+const THEMES = {
+  classic: { name: 'Océano', color: '#04121f' },
+  arcade:  { name: 'Arcade', color: '#05010d' },
+  gameboy: { name: 'Game Boy', color: '#8bac0f' },
+  rpg:     { name: 'RPG', color: '#0a1024' },
+};
+
+function savePref(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) { /* modo privado */ }
+}
+
+function loadPrefs() {
+  try {
+    const t = localStorage.getItem('cr.theme');
+    if (THEMES[t]) theme = t;
+    const s = localStorage.getItem('cr.sound');
+    if (s === 'auto' || s === 'chiptune' || s === 'off') sound = s;
+  } catch (e) { /* sin localStorage: valores por defecto */ }
+}
+
+function markSeg(id, value) {
+  const seg = $(id);
+  if (!seg || !seg.querySelectorAll) return;
+  for (const b of seg.querySelectorAll('button')) b.classList.toggle('on', b.dataset.value === value);
+}
+
+function applyTheme(name) {
+  if (!THEMES[name]) name = 'classic';
+  theme = name;
+  const root = document.documentElement;
+  if (root && root.dataset) {
+    if (name === 'classic') delete root.dataset.theme;
+    else root.dataset.theme = name;
+  }
+  if (typeof document.querySelector === 'function') {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', THEMES[name].color);
+  }
+  markSeg('themeSeg', name);
+  savePref('cr.theme', name);
+}
+
+function applySound(name, preview = true) {
+  if (name !== 'auto' && name !== 'chiptune' && name !== 'off') name = 'auto';
+  sound = name;
+  markSeg('soundSeg', name);
+  savePref('cr.sound', name);
+  if (preview && name !== 'off') {
+    ensureAudio();
+    play('coin');
+  }
+}
+
+function showLevel(msg, ms = 1700) {
+  const el = $('levelUp');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(levelTimer);
+  levelTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+function hideLevel() {
+  clearTimeout(levelTimer);
+  const el = $('levelUp');
+  if (!el) return;
+  el.classList.remove('show');
+  el.textContent = '';
 }
 
 // --- BLE ---
@@ -412,6 +760,9 @@ function onDisconnected() {
   $('totalBar').style.transform = 'scaleX(0)';
   $('left').textContent = '00:00';
   $('cycles').textContent = '0/0';
+  $('score').textContent = '0';
+  level = 1;
+  hideLevel();
   if (schedule.length) $('delta').textContent = 'Entrenamiento interrumpido';
   setStatus('Desconectada');
 }
@@ -518,6 +869,7 @@ function setStartLabel(txt) {
 async function start() {
   if (!control) return;
   ensureAudio(); // dentro del gesto de usuario
+  play('start');
 
   // reanudar desde pausa
   if (isPaused) {
@@ -546,8 +898,11 @@ async function start() {
   realOffset = 0;
   realDist = 0;
   lastRawKm = 0;
+  level = 1;
+  hideLevel();
 
   $('cycles').textContent = '0/' + schedule.length;
+  $('score').textContent = '0';
   $('speed').innerHTML = '--<small>km/h</small>';
   $('kmEst').textContent = fmtKm(0);
   $('kmRealWrap').hidden = true;
@@ -594,6 +949,8 @@ function finish() {
   $('speed').innerHTML = '--<small>km/h</small>';
   $('dial').style.setProperty('--p', 0);
   const est = distAt(schedule, totalSeconds);
+  const points = schedule.length * 100 + Math.round(totalSeconds / 60) * 10;
+  $('score').textContent = points;
   $('kmEst').textContent = fmtKm(est);
   $('delta').textContent = '¡Completado! · ' + fmtKm(est) + ' km estimados' +
     (realBase !== null ? ' · ' + fmtKm(realDist) + ' km cinta' : '');
@@ -606,6 +963,8 @@ function finish() {
   $('stop').hidden = true;
   $('m30').disabled = false;
   $('m60').disabled = false;
+  play('finish');
+  showLevel('¡META! · ' + points + ' pts', 2600);
 }
 
 function tick() {
@@ -615,10 +974,25 @@ function tick() {
   if (!phase) return finish();
 
   if (phase.i !== lastSpeedIdx) {
+    const prev = lastSpeedIdx >= 0 ? schedule[lastSpeedIdx] : null;
     lastSpeedIdx = phase.i;
     setSpeed(phase.speed);
 
-    beep(phase.speed >= 8 ? 660 : 440); // cambio de tramo
+    // sonidos gamificados: cambio de tramo, ciclo completado y subida de nivel
+    if (prev) {
+      if (phase.speed >= 8) {
+        play('boost');
+      } else {
+        play('ease');
+        if (prev.speed >= 8) play('coin'); // ciclo completado (rápido → lento)
+      }
+    }
+    const lvl = Math.floor(phase.i / LEVEL_EVERY) + 1;
+    if (lvl > level) {
+      level = lvl;
+      play('level');
+      showLevel('NIVEL ' + lvl);
+    }
 
     $('dial').style.setProperty('--ring', phase.speed >= 8 ? 'var(--fast)' : 'var(--slow)');
     $('dial').style.setProperty('--p', 0);
@@ -638,6 +1012,7 @@ function tick() {
   $('left').textContent = fmt(totalSeconds - elapsed);
   $('cycles').textContent = (phase.i + 1) + '/' + schedule.length;
   $('kmEst').textContent = fmtKm(distAt(schedule, elapsed));
+  $('score').textContent = phase.i * 100 + Math.floor(elapsed / 60) * 10;
   $('totalBar').style.transform = 'scaleX(' + Math.min(1, elapsed / totalSeconds) + ')';
 }
 
@@ -657,6 +1032,7 @@ function pause() {
   const km = distAt(schedule, pausedElapsed);
   $('delta').textContent = 'Pausado · ' + fmtKm(km) + ' km estimados' +
     (realBase !== null ? ' · ' + fmtKm(realDist) + ' km cinta' : '');
+  play('pause');
 }
 
 // Detener = reset completo: para la cinta y limpia todo
@@ -679,6 +1055,9 @@ function stopSession(msg = 'Detenido') {
   $('dial').style.setProperty('--ring', 'var(--slow)');
   $('left').textContent = '00:00';
   $('cycles').textContent = '0/0';
+  $('score').textContent = '0';
+  level = 1;
+  hideLevel();
   $('kmEst').textContent = fmtKm(0);
   $('kmReal').textContent = fmtKm(0);
   $('kmRealWrap').hidden = true;
@@ -714,6 +1093,24 @@ $('pause').onclick = pause;
 $('stop').onclick = () => stopSession('Reiniciado');
 $('m30').onclick = () => selectMinutes(30);
 $('m60').onclick = () => selectMinutes(60);
+
+// --- ajustes: tema visual y pack de sonido ---
+loadPrefs();
+applyTheme(theme);
+applySound(sound, false);
+
+$('settingsBtn').onclick = () => {
+  const d = $('settings');
+  if (d && d.showModal) d.showModal();
+};
+const themeSeg = $('themeSeg');
+if (themeSeg && themeSeg.querySelectorAll) {
+  for (const b of themeSeg.querySelectorAll('button')) b.onclick = () => applyTheme(b.dataset.value);
+}
+const soundSeg = $('soundSeg');
+if (soundSeg && soundSeg.querySelectorAll) {
+  for (const b of soundSeg.querySelectorAll('button')) b.onclick = () => applySound(b.dataset.value);
+}
 
 function selectMinutes(m) {
   minutes = m;
@@ -765,6 +1162,18 @@ function selfCheck() {
   if (treadmillDistanceKm(dv([0x00,0x00, 0x1A,0x04])) !== null) throw new Error('treadmill sin distancia');
   // paquete truncado
   if (treadmillDistanceKm(dv([0x04,0x00, 0x1A,0x04, 0xD2])) !== null) throw new Error('treadmill truncado');
+
+  // packs de sonido: todos los temas definen los siete eventos y notas válidas
+  for (const [name, pack] of Object.entries(SOUND_PACKS)) {
+    for (const ev of ['start', 'boost', 'ease', 'coin', 'level', 'finish', 'pause']) {
+      const notes = pack[ev];
+      if (!notes || !notes.length) throw new Error('sonido ' + name + '/' + ev);
+      for (const n of notes) {
+        if (!(n[0] > 0) || !(n[1] > 0) || !(n[4] >= 0)) throw new Error('nota ' + name + '/' + ev);
+      }
+    }
+  }
+  if (!THEMES.classic || !THEMES.arcade || !THEMES.gameboy || !THEMES.rpg) throw new Error('temas');
   return true;
 }
 selfCheck();
