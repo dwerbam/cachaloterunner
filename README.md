@@ -4,7 +4,7 @@ Entrenamiento por intervalos para cinta de correr por BLE (FTMS), sin build:
 `index.html` + `manifest.webmanifest` + `sw.js` + iconos.
 
 - Conecta con la cinta (servicio FTMS `0x1826`, control `0x2AD9`).
-- 30 o 60 min: 5.4 km/h durante 2 min, 8.6 km/h durante 1 min, repitiendo hasta agotar el tiempo.
+- 30, 60, 90 o 120 min: 5.4 km/h durante 2 min, 8.6 km/h durante 1 min, repitiendo hasta agotar el tiempo.
 - Muestra velocidad objetivo, tiempo restante del tramo, tiempo total, km estimados y,
   si la cinta los envía (`0x2ACD`), los km reales.
 - Pausa (detiene también la cinta) y Detener (para la cinta y reinicia).

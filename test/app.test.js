@@ -204,6 +204,107 @@ function packet(metres, { speed = true, avg = false } = {}) {
 const kmText = () => els.kmReal.textContent;
 
 (async () => {
+  // La distancia opcional no debe impedir que una cinta controlable pueda iniciar.
+  const controlPoint = {
+    async startNotifications() {},
+    addEventListener() {},
+    async writeValue() {},
+  };
+  const service = {
+    getCharacteristic(uuid) {
+      return uuid === 0x2ad9 ? Promise.resolve(controlPoint) : new Promise(() => {});
+    },
+  };
+  const treadmill = {
+    name: 'Cinta de prueba',
+    addEventListener() {},
+    removeEventListener() {},
+    gatt: {
+      connected: true,
+      async connect() { return { getPrimaryService: async () => service }; },
+      disconnect() { this.connected = false; },
+    },
+  };
+  ctx.navigator.bluetooth = { requestDevice: async () => treadmill };
+  els.start.disabled = true;
+  await ctx.connect();
+  ok(!els.start.disabled && !els.disconnect.hidden && els.connect.hidden,
+    'Iniciar habilitado aunque falten los datos opcionales');
+  ok(els.status.textContent.includes('Conectada'), 'conexión lista: ' + els.status.textContent);
+  ctx.onDisconnected();
+  ok(els.start.disabled, 'desconexión deshabilita Iniciar');
+
+  treadmill.gatt.connected = true;
+  service.getCharacteristic = async () => { throw new Error('control no disponible'); };
+  await ctx.connect();
+  ok(els.start.disabled && !els.connect.hidden && !els.connect.disabled,
+    'control FTMS ausente mantiene Iniciar deshabilitado y permite reintentar');
+  ok(els.status.textContent.includes('control FTMS'), 'error de control visible: ' + els.status.textContent);
+
+  const immediateTimeout = ctx.setTimeout;
+  ctx.setTimeout = () => 1; // la cinta responde antes de agotar el plazo
+  service.getCharacteristic = async () => controlPoint;
+  controlPoint.writeValue = async () => ctx.onControlResponse({
+    target: { value: new DataView(new Uint8Array([0x80, 0x00, 0x05]).buffer) },
+  });
+  treadmill.gatt.connected = true;
+  await ctx.connect();
+  ok(els.start.disabled && !els.connect.hidden && !treadmill.gatt.connected,
+    'control rechazado no habilita Iniciar');
+  controlPoint.writeValue = async () => { throw new Error('falló escritura'); };
+  treadmill.gatt.connected = true;
+  await ctx.connect();
+  ok(els.start.disabled && !els.connect.hidden && !treadmill.gatt.connected,
+    'error al solicitar control no habilita Iniciar');
+
+  const connectionWrites = [];
+  controlPoint.writeValue = async bytes => {
+    connectionWrites.push(bytes[0]);
+    if (bytes[0] === 0x00) ctx.onControlResponse({
+      target: { value: new DataView(new Uint8Array([0x80, 0x00, 0x01]).buffer) },
+    });
+  };
+  service.getCharacteristic = uuid =>
+    uuid === 0x2ad9 ? Promise.resolve(controlPoint) : new Promise(() => {});
+  treadmill.gatt.connected = true;
+  await ctx.connect();
+  await ctx.sendCommand([0x07]);
+  ok(JSON.stringify(connectionWrites) === '[0,7]',
+    'control confirmado antes de Start, sin petición duplicada: ' + connectionWrites);
+  vm.runInContext('hasControl = false; pendingControl = null', ctx);
+  ctx.onControlResponse({
+    target: { value: new DataView(new Uint8Array([0x80, 0x00, 0x01]).buffer) },
+  });
+  ok(vm.runInContext('hasControl', ctx), 'se registra una confirmación tardía de control');
+  ctx.onDisconnected();
+  ctx.setTimeout = immediateTimeout;
+
+  let writeStarted, finishWrite;
+  const pendingWrite = new Promise(resolve => { writeStarted = resolve; });
+  controlPoint.writeValue = () => {
+    writeStarted();
+    return new Promise(resolve => { finishWrite = resolve; });
+  };
+  treadmill.gatt.connected = true;
+  const connecting = ctx.connect();
+  await pendingWrite;
+  ok(els.start.disabled, 'Iniciar espera a que se escriba Request Control');
+  finishWrite();
+  await connecting;
+  ok(!els.start.disabled, 'Iniciar se habilita tras escribir aunque no haya respuesta');
+  ctx.onDisconnected();
+
+  // Las cuatro duraciones generan el calendario y filtran récords por separado.
+  for (const m of [90, 120]) {
+    els['m' + m].onclick();
+    ok(vm.runInContext('minutes', ctx) === m && els.scoreDur.textContent === m + ' min',
+      'selección de ' + m + ' minutos');
+    const plan = vm.runInContext(`buildSchedule(${m})`, ctx);
+    ok(plan.length === m * 2 / 3 && plan.reduce((n, b) => n + b.seconds, 0) === m * 60,
+      'calendario de ' + m + ' minutos');
+  }
+  els.m30.onclick();
+
   // ---- distancia de la cinta ----
   vm.runInContext(`
     running = true; starting = false; isPaused = false;
@@ -270,7 +371,7 @@ const kmText = () => els.kmReal.textContent;
   ok(vm.runInContext('running && !starting && !isPaused', ctx), 'tras Iniciar: corriendo');
   ok(els.pause.hidden === false && els.stop.hidden === true && els.start.hidden === true,
     'tras Iniciar: solo Pausar');
-  ok(els.m30.disabled === true && els.m60.disabled === true, 'duración bloqueada al correr');
+  ok([30, 60, 90, 120].every(m => els['m' + m].disabled), 'duración bloqueada al correr');
 
   vm.runInContext('tick()', ctx);
   ok(vm.runInContext('lastSpeedIdx', ctx) === 0, 'primer tick fija el tramo 1');
@@ -294,9 +395,22 @@ const kmText = () => els.kmReal.textContent;
   ok(vm.runInContext('!running && !isPaused && pausedElapsed === 0', ctx), 'Detener resetea');
   ok(els.start.hidden === false && els.start.disabled === false && els.stop.hidden === true,
     'tras Detener: Iniciar habilitado');
+  ok([30, 60, 90, 120].every(m => !els['m' + m].disabled), 'duración habilitada al detener');
   ok(/Iniciar$/.test(els.start.innerHTML) && !/Iniciar.*Iniciar/.test(els.start.innerHTML),
     'etiqueta del botón sin duplicar texto: ' + els.start.innerHTML);
   ok(els.kmEst.textContent === '0,00' && els.kmRealWrap.hidden === true, 'Detener limpia distancias');
+
+  for (const m of [90, 120]) {
+    els['m' + m].onclick();
+    await vm.runInContext('start()', ctx);
+    ok(vm.runInContext('totalSeconds', ctx) === m * 60, 'sesión de ' + m + ' minutos');
+    vm.runInContext('pausedElapsed = totalSeconds; runStart = Date.now(); tick()', ctx);
+    ok(vm.runInContext('scores[scores.length - 1].min', ctx) === m,
+      'récord guardado para ' + m + ' minutos');
+    ok([30, 60, 90, 120].every(n => !els['m' + n].disabled),
+      'duraciones habilitadas al completar ' + m + ' minutos');
+  }
+  els.m30.onclick();
 
   // ---- orden de comandos FTMS ----
   ctx.writes = [];
@@ -352,6 +466,12 @@ const kmText = () => els.kmReal.textContent;
     'resumen guardado: ' + vm.runInContext('JSON.stringify(scores[0])', ctx));
   ok(JSON.parse(store['cr.scores']).length === 1, 'récord persistido');
   ok(els.levelUp.textContent.includes('¡RÉCORD!'), 'aviso de récord: ' + els.levelUp.textContent);
+
+  // La desconexión durante una sesión desbloquea de nuevo todas las duraciones.
+  await vm.runInContext('start()', ctx);
+  vm.runInContext('onDisconnected()', ctx);
+  ok([30, 60, 90, 120].every(m => !els['m' + m].disabled),
+    'duraciones habilitadas tras desconectar');
 
   if (failures) {
     console.error(failures + ' fallo(s)');

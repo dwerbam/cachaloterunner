@@ -10,7 +10,7 @@ aplica el tema guardado antes del primer pintado).
 
 Entrenamiento por intervalos para cinta de correr, controlado por Bluetooth LE
 estándar (FTMS) desde el navegador. El usuario abre la app (o la instala como PWA),
-conecta la cinta y lanza una sesión de 30 o 60 minutos con alternancia de velocidad;
+conecta la cinta y lanza una sesión de 30, 60, 90 o 120 minutos con alternancia de velocidad;
 la app envía los comandos de control y muestra el estado en pantalla grande.
 
 ## 2. Alcance / fuera de alcance
@@ -42,8 +42,8 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 
 | ID | Requisito |
 |----|-----------|
-| RF-1 | Seleccionar duración total: 30 min (10 ciclos) o 60 min (20 ciclos). |
-| RF-2 | Conexión BLE: diálogo de selección filtrado por servicio `0x1826`, conexión GATT, suscripción a notificaciones del Control Point **y de Treadmill Data (si la cinta la expone)**, y petición de control (`Request Control`). |
+| RF-1 | Seleccionar duración total: 30, 60, 90 o 120 minutos (10, 20, 30 o 40 ciclos con el programa por defecto). |
+| RF-2 | Conexión BLE: selección filtrada por servicio `0x1826`, conexión GATT, suscripción al Control Point y petición de control. Con el control listo se habilita Iniciar; Treadmill Data es opcional y se suscribe sin bloquearlo. Si falla o se rechaza el control se muestra el error y se permite reconectar. |
 | RF-3 | Programa por defecto: 5.4 km/h × 2 min alternado con 8.6 km/h × 1 min, repitiendo hasta agotar el tiempo. El último bloque se recorta para completar exactamente la duración. Los valores son editables con presets o a mano (§6-ter). |
 | RF-4 | Envío de velocidad objetivo en cada cambio de tramo y reenvío periódico cada `REASSERT_MS` (15 s) por si la cinta pierde el objetivo. |
 | RF-5 | Retraso inicial `START_DELAY_MS` (1.5 s): tras enviar Start, la cinta arranca antes de que comience el cronómetro del tramo 1. Durante ese lapso el estado es "Arrancando" y **Detener cancela** el arranque. |
@@ -57,7 +57,7 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 | RF-12 | **PWA instalable en Android:** `manifest.webmanifest` + service worker; al abrir en Chrome Android aparece la opción "Instalar app" y se ejecuta en ventana standalone con tema propio. Ver §8-bis. |
 | RF-13 | Wake lock de pantalla mientras hay sesión activa (corriendo **o en pausa**); se re-solicita si la pestaña vuelve a ser visible. Se libera al terminar, resetear o desconectar. |
 | RF-14 | Desconexión inesperada: reset de estado (incluidas las distancias), mensaje "Entrenamiento interrumpido", botones deshabilitados hasta reconectar. |
-| RF-15 | Auto-verificación (`selfCheck`) al cargar: valida la construcción del calendario (30/60 min, bloques, bordes de fase, duración parcial 2.5 min), el cálculo de distancia, el parseo de Treadmill Data, la estructura de los packs de sonido/temas y los presets del programa. Lanza error si falla. |
+| RF-15 | Auto-verificación (`selfCheck`) al cargar: valida la construcción del calendario (30/60/90/120 min, bloques, bordes de fase, duración parcial 2.5 min), el cálculo de distancia, el parseo de Treadmill Data, la estructura de los packs de sonido/temas y los presets del programa. Lanza error si falla. |
 | RF-16 | **Orden de comandos:** antes de cualquier procedimiento se asegura el control. Si `hasControl` es falso se escribe `Request Control` y se espera su respuesta hasta 1.2 s; si la cinta no contesta se sigue adelante (muchas conceden el control sin notificar). Cualquier respuesta con `result ≠ 0x01` marca `hasControl = false` para reintentar en el siguiente comando. |
 | RF-17 | **Temas y ajustes:** un engranaje en la cabecera abre un diálogo con "Aspecto" (Océano, Arcade, Game Boy, RPG), "Sonido" (Tema, Chiptune, Silencio) y "Texto" (Normal, Grande). El cambio es inmediato y se conserva entre visitas (`localStorage`), aplicándose antes del primer pintado. Ver §6-bis. |
 | RF-18 | **Gamificación:** puntos = 100 × tramos completados + 10 × minutos completados; nivel = ⌊tramo actual / `LEVEL_EVERY`⌋ + 1. Al subir de nivel se muestra un aviso "NIVEL n" y suena el evento `level`; al completar la sesión, "¡META! · N puntos" y `finish`. El HUD muestra el nivel junto a los puntos y una **racha** de tramos seguidos sin pausar (a partir de 2). |
@@ -115,7 +115,7 @@ que la base), se re-basa en vez de mostrar valores negativos.
 | Request Control | `00` | Al conectar y antes de cualquier otro comando si se perdió el control. |
 | Set Target Speed | `02` `lo` `hi` | Velocidad en 0.01 km/h (p. ej. 5.4 → 540 = `1C 02`). |
 | Start or Resume | `07` | Al iniciar la sesión. |
-| Stop | `08` `01` | En finish (sesión completada), en Detener y al cancelar el arranque. La pausa **no** lo envía. |
+| Stop | `08` `01` | En pausa, finish (sesión completada), Detener y al cancelar el arranque. |
 
 `0x07` es *Start or Resume* y `0x08` es *Stop* según el estándar FTMS; el
 parámetro `0x01` de Stop significa "stop" (no "pause").
@@ -127,6 +127,9 @@ parámetro `0x01` de Stop significa "stop" (no "pause").
 - Cualquier `result ≠ 0x01` muestra "Comando rechazado (0xNN)" y pone
   `hasControl = false`.
 - Si un `writeValue` falla se invalida el control y se reporta error.
+- Al conectar, se espera la respuesta a `Request Control` hasta 1,2 s; sin
+  respuesta se asume concedido, pero un rechazo explícito o fallo de escritura
+  mantiene Iniciar deshabilitado. Los datos opcionales no bloquean el arranque.
 - Las notificaciones de Treadmill Data se ignoran si el paquete está truncado o
   no trae el bit de distancia.
 
@@ -136,7 +139,7 @@ Variables principales:
 
 - `device`, `control`, `hasControl` — conexión y controlador BLE.
 - `pendingControl` — callback que espera la respuesta de `Request Control`.
-- `minutes` — 30 o 60 (selección de UI).
+- `minutes` — 30, 60, 90 o 120 (selección de UI).
 - `schedule` — lista de `{ speed, seconds }` construida por `buildSchedule()`.
 - `totalSeconds`, `runStart`, `pausedElapsed`, `isPaused` — tiempo de sesión.
 - `running`, `starting`, `timer` (intervalo de 250 ms), `lastSpeedIdx`, `lastSpeedSent`.
@@ -194,7 +197,8 @@ conectar) no cuentan como activos.
 
 | Estado | Botones visibles |
 |--------|------------------|
-| Sin conexión | **Conectar** + segmento 30/60 (seleccionable antes de conectar) + Iniciar deshabilitado |
+| Sin conexión | **Conectar** + segmento 30/60/90/120 (seleccionable antes de conectar) + Iniciar deshabilitado |
+| Conectando | Estado de conexión visible; Iniciar permanece deshabilitado hasta preparar el control |
 | Conectado, idle / finalizado / reseteado | **Iniciar** + segmento de duración + Desconectar |
 | Arrancando (1.5 s) | **Detener** (cancela y vuelve a idle) + Desconectar |
 | Corriendo | **Pausar** + Desconectar (segmento deshabilitado, no oculto) |
@@ -279,7 +283,7 @@ Cada tema define su propio pack de sonido (`SOUND_PACKS`), programado con notas
   (`aria-live="polite"`, 1.7 s) y suena `level`. En la meta el overlay muestra
   `¡META! · N puntos` durante 2.6 s y suena `finish`.
 - **Récords:** al completar la sesión se guarda un resumen en `cr.scores`. En
-  ajustes, "Récords" muestra el top 5 por puntos de la duración activa (30/60 min),
+  ajustes, "Récords" muestra el top 5 por puntos de la duración activa (30/60/90/120 min),
   con km estimados/reales y fecha `dd/mm`. Si la sesión supera el mejor registro
   de esa duración, la meta añade `· ¡RÉCORD!`. Se guardan como máximo 50 entradas.
 - **Checkpoints:** la barra total lleva una marca fina en cada frontera de tramo y
@@ -363,7 +367,7 @@ En el diálogo de ajustes, sección **Entrenamiento**:
 ## 9. Pruebas
 
 - `selfCheck()` en carga (RF-15). Comprueba:
-  - bloques: 30 min = 20 tramos y 60 min = 40 tramos; totales exactos;
+  - bloques: 30/60/90/120 min = 20/40/60/80 tramos; totales exactos;
     primer tramo 5.4/120 s, segundo 8.6/60 s; último tramo siempre rápido.
   - fases en los bordes `t=119.5/120` y `phaseAt(total) === null`.
   - duración parcial (2.5 min → 2 tramos, segundo de 30 s).
@@ -375,7 +379,9 @@ En el diálogo de ajustes, sección **Entrenamiento**:
   - packs de sonido: los cuatro temas definen los siete eventos con notas válidas.
 - **Automáticas:** `node test/app.test.js` extrae el bloque `<script>` principal de
   `index.html` (el mini script del `<head>` no se ejecuta) y lo ejecuta con un DOM
-  falso y un `AudioContext` simulado. Prueba además la distancia real (base, pausa,
+  falso y un `AudioContext` simulado. Prueba la conexión con cinta simulada (control
+  aceptado, sin respuesta, rechazado o con error y datos opcionales pendientes),
+  la selección y finalización de 90/120 min, y la distancia real (base, pausa,
   reanudación, reset del contador de la cinta), el orden `Request Control` →
   comando, la codificación de `Set Target Speed`, las transiciones de estado
   (Iniciar/Pausar/Reanudar/Detener/fin; la pausa envía `Stop` y reanudar vuelve a

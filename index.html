@@ -98,6 +98,7 @@
   .seg { display:flex; gap:8px; }
   .seg button { border-radius:12px; font-weight:600; }
   .seg button.on { background:linear-gradient(135deg,#0ea5e9,#4fd1ff); border-color:transparent; color:#03141f; }
+  .durations { display:grid; grid-template-columns:repeat(2, 1fr); }
 
   .display { display:flex; flex-direction:column; align-items:center; gap:12px; padding-top:18px; position:relative; }
   .mini { position:absolute; top:10px; right:10px; width:38px; height:38px; min-height:38px; padding:0;
@@ -443,9 +444,11 @@
   </div>
 
   <div class="card">
-    <div class="seg">
+    <div class="seg durations">
       <button id="m30" class="on">30 min</button>
       <button id="m60">60 min</button>
+      <button id="m90">90 min</button>
+      <button id="m120">120 min</button>
     </div>
   </div>
 
@@ -1001,27 +1004,44 @@ async function connect() {
     return;
   }
   ensureAudio(); // gesto de usuario: desbloquea el sonido ya en la conexión
+  $('connect').disabled = true;
+  setStatus('Conectando…');
   try {
     device = await navigator.bluetooth.requestDevice({ filters: [{ services: [FTMS_SERVICE] }] });
     device.addEventListener('gattserverdisconnected', onDisconnected);
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(FTMS_SERVICE);
-    try {
-      const tdata = await service.getCharacteristic(TREADMILL_DATA_CHAR);
-      await tdata.startNotifications();
-      tdata.addEventListener('characteristicvaluechanged', onTreadmillData);
-    } catch (e) { /* cinta sin datos: solo distancia estimada */ }
+    setStatus('Preparando control de la cinta…');
     control = await service.getCharacteristic(CONTROL_POINT_CHAR);
     await control.startNotifications();
     control.addEventListener('characteristicvaluechanged', onControlResponse);
+    if (!device.gatt.connected) return;
+    const state = await requestControl();
+    if (!device.gatt.connected || !control) return;
+    if (state === 'rechazado' || state === 'error')
+      throw new Error('la cinta no concedió el control FTMS');
+    if (state === 'sin respuesta') hasControl = true;
     setStatus('Conectada: ' + (device.name || 'cinta'), 'ok');
     $('connect').hidden = true;
     $('disconnect').hidden = false;
     $('start').disabled = false;
-    await sendCommand([0x00]); // Request Control
+    // La distancia real es opcional y no debe bloquear el botón Iniciar.
+    const connectedControl = control;
+    service.getCharacteristic(TREADMILL_DATA_CHAR).then(async tdata => {
+      await tdata.startNotifications();
+      if (control === connectedControl)
+        tdata.addEventListener('characteristicvaluechanged', onTreadmillData);
+    }).catch(() => {});
   } catch (e) {
     console.error(e);
-    setStatus('Error al conectar: ' + e.message, 'err');
+    if (device && device.gatt.connected) {
+      device.removeEventListener('gattserverdisconnected', onDisconnected);
+      device.gatt.disconnect();
+    }
+    onDisconnected();
+    setStatus('Error al conectar o preparar el control FTMS: ' + e.message, 'err');
+  } finally {
+    $('connect').disabled = false;
   }
 }
 
@@ -1051,6 +1071,7 @@ function onDisconnected() {
   setStartLabel('Iniciar');
   $('pause').hidden = true;
   $('stop').hidden = true;
+  for (const m of [30, 60, 90, 120]) $('m' + m).disabled = false;
   $('dial').style.setProperty('--p', 0);
   $('dial').style.setProperty('--ring', 'var(--slow)');
   $('speed').innerHTML = '--<small>km/h</small>';
@@ -1077,11 +1098,13 @@ function onControlResponse(e) {
   if (v.byteLength >= 3 && v.getUint8(0) === 0x80) {
     const op = v.getUint8(1);
     const res = v.getUint8(2);
-    if (op === 0x00 && pendingControl) {
-      const resolve = pendingControl;
-      pendingControl = null;
+    if (op === 0x00) {
       hasControl = res === 0x01;
-      resolve(hasControl ? 'ok' : 'rechazado');
+      if (pendingControl) {
+        const resolve = pendingControl;
+        pendingControl = null;
+        resolve(hasControl ? 'ok' : 'rechazado');
+      }
     }
     if (res !== 0x01) {
       hasControl = false; // si rechaza un comando, no tenemos el control
@@ -1121,17 +1144,24 @@ function onTreadmillData(e) {
 }
 
 // Pide control y espera la respuesta (como mucho `ms`). Devuelve 'ok',
-// 'rechazado' o 'sin respuesta' (muchas cintas lo conceden sin notificar).
-function requestControl(ms = 1200) {
-  if (!control) return Promise.resolve('sin respuesta');
-  if (hasControl) return Promise.resolve('ok');
-  return new Promise(resolve => {
+// 'rechazado', 'error' o 'sin respuesta' (muchas cintas lo conceden sin notificar).
+async function requestControl(ms = 1200) {
+  if (!control) return 'sin respuesta';
+  if (hasControl) return 'ok';
+  let done;
+  const response = new Promise(resolve => {
     let t;
-    const done = state => { clearTimeout(t); if (pendingControl === done) pendingControl = null; resolve(state); };
+    done = state => { clearTimeout(t); if (pendingControl === done) pendingControl = null; resolve(state); };
     t = setTimeout(() => done('sin respuesta'), ms);
     pendingControl = done;
-    control.writeValue(new Uint8Array([0x00])).catch(() => done('sin respuesta'));
   });
+  try {
+    await control.writeValue(new Uint8Array([0x00]));
+  } catch (e) {
+    done('error');
+    return 'error';
+  }
+  return response;
 }
 
 async function sendCommand(bytes) {
@@ -1140,7 +1170,7 @@ async function sendCommand(bytes) {
     // FTMS exige tener el control antes de cualquier procedimiento
     if (bytes[0] !== 0x00) {
       const state = await requestControl();
-      if (state === 'rechazado') throw new Error('control rechazado');
+      if (state === 'rechazado' || state === 'error') throw new Error('control no disponible');
       // sin respuesta: se asume concedido; un rechazo posterior lo corrige
       if (state === 'sin respuesta') hasControl = true;
     }
@@ -1237,8 +1267,7 @@ async function start() {
   $('start').hidden = true;
   $('pause').hidden = true;
   $('stop').hidden = false; // durante el arranque, Detener cancela
-  $('m30').disabled = true;
-  $('m60').disabled = true;
+  for (const m of [30, 60, 90, 120]) $('m' + m).disabled = true;
 
   starting = true;
   if (!await sendCommand([0x07])) { starting = false; return stopSession('Detenido'); } // Start or Resume
@@ -1284,8 +1313,7 @@ function finish() {
   $('start').disabled = !control;
   $('pause').hidden = true;
   $('stop').hidden = true;
-  $('m30').disabled = false;
-  $('m60').disabled = false;
+  for (const m of [30, 60, 90, 120]) $('m' + m).disabled = false;
   play('finish');
   const record = saveScore({
     min: minutes,
@@ -1407,8 +1435,7 @@ function stopSession(msg = 'Detenido') {
   $('start').disabled = !control;
   $('pause').hidden = true;
   $('stop').hidden = true;
-  $('m30').disabled = false;
-  $('m60').disabled = false;
+  for (const m of [30, 60, 90, 120]) $('m' + m).disabled = false;
 }
 
 // --- wake lock ---
@@ -1435,6 +1462,8 @@ $('stop').onclick = () => stopSession('Reiniciado');
 $('muteBtn').onclick = toggleMute;
 $('m30').onclick = () => selectMinutes(30);
 $('m60').onclick = () => selectMinutes(60);
+$('m90').onclick = () => selectMinutes(90);
+$('m120').onclick = () => selectMinutes(120);
 
 // --- ajustes: tema visual, sonido y programa ---
 loadPrefs();
@@ -1477,8 +1506,8 @@ for (const id of ['slowSpeed', 'slowMin', 'fastSpeed', 'fastMin']) {
 
 function selectMinutes(m) {
   minutes = m;
-  $('m30').classList.toggle('on', m === 30);
-  $('m60').classList.toggle('on', m === 60);
+  for (const duration of [30, 60, 90, 120])
+    $('m' + duration).classList.toggle('on', m === duration);
   renderScores();
 }
 
@@ -1489,7 +1518,7 @@ if ('serviceWorker' in navigator) {
 
 // --- self-check ---
 function selfCheck() {
-  for (const [m, cycles] of [[30, 10], [60, 20]]) {
+  for (const [m, cycles] of [[30, 10], [60, 20], [90, 30], [120, 40]]) {
     const s = buildSchedule(m);
     if (s.length !== cycles * 2) throw new Error('bloques ' + m);
     if (s.reduce((a, b) => a + b.seconds, 0) !== m * 60) throw new Error('total ' + m);
