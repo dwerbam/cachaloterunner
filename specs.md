@@ -43,7 +43,7 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 | ID | Requisito |
 |----|-----------|
 | RF-1 | Seleccionar duración total: 30, 60, 90 o 120 minutos (10, 20, 30 o 40 ciclos con el programa por defecto). |
-| RF-2 | Conexión BLE: selección filtrada por servicio `0x1826`, conexión GATT, suscripción al Control Point y petición de control. Con el control listo se habilita Iniciar; Treadmill Data es opcional y se suscribe sin bloquearlo. Si falla o se rechaza el control se muestra el error y se permite reconectar. |
+| RF-2 | Conexión BLE: selección filtrada por servicio `0x1826`, conexión GATT y suscripción al Control Point. Iniciar se habilita al completar la suscripción; la petición de control se envía al iniciar. Treadmill Data es opcional. Si falla un paso de conexión o tarda más de 5 s, se informa del paso y se permite reconectar. |
 | RF-3 | Programa por defecto: 5.4 km/h × 2 min alternado con 8.6 km/h × 1 min, repitiendo hasta agotar el tiempo. El último bloque se recorta para completar exactamente la duración. Los valores son editables con presets o a mano (§6-ter). |
 | RF-4 | Envío de velocidad objetivo en cada cambio de tramo y reenvío periódico cada `REASSERT_MS` (15 s) por si la cinta pierde el objetivo. |
 | RF-5 | Retraso inicial `START_DELAY_MS` (1.5 s): tras enviar Start, la cinta arranca antes de que comience el cronómetro del tramo 1. Durante ese lapso el estado es "Arrancando" y **Detener cancela** el arranque. |
@@ -112,7 +112,7 @@ que la base), se re-basa en vez de mostrar valores negativos.
 
 | Comando | Bytes | Notas |
 |---------|-------|-------|
-| Request Control | `00` | Al conectar y antes de cualquier otro comando si se perdió el control. |
+| Request Control | `00` | Antes del primer comando y cuando se pierde el control. |
 | Set Target Speed | `02` `lo` `hi` | Velocidad en 0.01 km/h (p. ej. 5.4 → 540 = `1C 02`). |
 | Start or Resume | `07` | Al iniciar la sesión. |
 | Stop | `08` `01` | En pausa, finish (sesión completada), Detener y al cancelar el arranque. |
@@ -127,9 +127,9 @@ parámetro `0x01` de Stop significa "stop" (no "pause").
 - Cualquier `result ≠ 0x01` muestra "Comando rechazado (0xNN)" y pone
   `hasControl = false`.
 - Si un `writeValue` falla se invalida el control y se reporta error.
-- Al conectar, se espera la respuesta a `Request Control` hasta 1,2 s; sin
-  respuesta se asume concedido, pero un rechazo explícito o fallo de escritura
-  mantiene Iniciar deshabilitado. Los datos opcionales no bloquean el arranque.
+- `Request Control` tiene un límite de 5 s para la escritura. Una vez escrita se
+  espera la respuesta hasta 1,2 s. Sin respuesta se asume concedido; ante un
+  rechazo explícito o fallo de escritura no se envía el comando de arranque.
 - Las notificaciones de Treadmill Data se ignoran si el paquete está truncado o
   no trae el bit de distancia.
 
@@ -380,7 +380,7 @@ En el diálogo de ajustes, sección **Entrenamiento**:
 - **Automáticas:** `node test/app.test.js` extrae el bloque `<script>` principal de
   `index.html` (el mini script del `<head>` no se ejecuta) y lo ejecuta con un DOM
   falso y un `AudioContext` simulado. Prueba la conexión con cinta simulada (control
-  aceptado, sin respuesta, rechazado o con error y datos opcionales pendientes),
+  aceptado, sin respuesta, rechazado o con error, tiempos agotados y datos opcionales pendientes),
   la selección y finalización de 90/120 min, y la distancia real (base, pausa,
   reanudación, reset del contador de la cinta), el orden `Request Control` →
   comando, la codificación de `Set Target Speed`, las transiciones de estado

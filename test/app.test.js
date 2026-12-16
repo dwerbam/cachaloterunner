@@ -76,7 +76,7 @@ const ctx = {
   console: { log() {}, error() {} },
   navigator: {},
   matchMedia: () => ({ matches: false }),
-  setTimeout: fn => { fn(); return 0; },
+  setTimeout: (fn, ms) => { if (ms !== 5000) fn(); return 0; },
   clearTimeout() {},
   setInterval: () => 1,
   clearInterval() {},
@@ -249,13 +249,11 @@ const kmText = () => els.kmReal.textContent;
   });
   treadmill.gatt.connected = true;
   await ctx.connect();
-  ok(els.start.disabled && !els.connect.hidden && !treadmill.gatt.connected,
-    'control rechazado no habilita Iniciar');
+  ok(!els.start.disabled, 'la conexión no espera Request Control');
+  ok(!await ctx.sendCommand([0x07]), 'control rechazado impide enviar Start');
   controlPoint.writeValue = async () => { throw new Error('falló escritura'); };
-  treadmill.gatt.connected = true;
-  await ctx.connect();
-  ok(els.start.disabled && !els.connect.hidden && !treadmill.gatt.connected,
-    'error al solicitar control no habilita Iniciar');
+  ok(!await ctx.sendCommand([0x07]), 'error al solicitar control impide enviar Start');
+  ctx.onDisconnected();
 
   const connectionWrites = [];
   controlPoint.writeValue = async bytes => {
@@ -268,8 +266,10 @@ const kmText = () => els.kmReal.textContent;
     uuid === 0x2ad9 ? Promise.resolve(controlPoint) : new Promise(() => {});
   treadmill.gatt.connected = true;
   await ctx.connect();
-  await ctx.sendCommand([0x07]);
-  ok(JSON.stringify(connectionWrites) === '[0,7]',
+  ctx.setTimeout = immediateTimeout;
+  await els.start.onclick();
+  ok(vm.runInContext('running', ctx) && connectionWrites.slice(0, 2).join(',') === '0,7' &&
+    connectionWrites.filter(op => op === 0).length === 1,
     'control confirmado antes de Start, sin petición duplicada: ' + connectionWrites);
   vm.runInContext('hasControl = false; pendingControl = null', ctx);
   ctx.onControlResponse({
@@ -277,22 +277,44 @@ const kmText = () => els.kmReal.textContent;
   });
   ok(vm.runInContext('hasControl', ctx), 'se registra una confirmación tardía de control');
   ctx.onDisconnected();
-  ctx.setTimeout = immediateTimeout;
 
-  let writeStarted, finishWrite;
-  const pendingWrite = new Promise(resolve => { writeStarted = resolve; });
-  controlPoint.writeValue = () => {
-    writeStarted();
-    return new Promise(resolve => { finishWrite = resolve; });
+  let expire;
+  ctx.setTimeout = (fn, ms) => {
+    if (ms === 5000) expire = fn;
+    else immediateTimeout(fn, ms);
+    return 1;
+  };
+  let notificationsStarted;
+  const pendingNotifications = new Promise(resolve => { notificationsStarted = resolve; });
+  controlPoint.startNotifications = () => {
+    notificationsStarted();
+    return new Promise(() => {});
   };
   treadmill.gatt.connected = true;
   const connecting = ctx.connect();
-  await pendingWrite;
-  ok(els.start.disabled, 'Iniciar espera a que se escriba Request Control');
-  finishWrite();
+  await pendingNotifications;
+  expire();
   await connecting;
-  ok(!els.start.disabled, 'Iniciar se habilita tras escribir aunque no haya respuesta');
+  ok(els.start.disabled && !els.connect.disabled && !treadmill.gatt.connected &&
+    els.status.textContent.includes('Tiempo agotado: activar las respuestas'),
+    'si la suscripción se atasca, se informa del paso y se puede reconectar');
+
+  controlPoint.startNotifications = async () => {};
+  const stalledWrites = [];
+  controlPoint.writeValue = bytes => {
+    stalledWrites.push(bytes[0]);
+    return new Promise(() => {});
+  };
+  treadmill.gatt.connected = true;
+  await ctx.connect();
+  ok(!els.start.disabled && stalledWrites.length === 0, 'Iniciar se habilita sin escribir comandos');
+  const sending = ctx.sendCommand([0x07]);
+  expire();
+  ok(!await sending && stalledWrites.join(',') === '0' &&
+    els.status.textContent.includes('Tiempo agotado: solicitar el control FTMS'),
+    'una escritura pendiente no bloquea ni envía Start');
   ctx.onDisconnected();
+  ctx.setTimeout = immediateTimeout;
 
   // Las cuatro duraciones generan el calendario y filtran récords por separado.
   for (const m of [90, 120]) {

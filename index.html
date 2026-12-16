@@ -998,6 +998,17 @@ function toggleMute() {
 }
 
 // --- BLE ---
+async function withBleTimeout(operation, step) {
+  let timer;
+  try {
+    return await Promise.race([operation, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Tiempo agotado: ' + step)), 5000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function connect() {
   if (!navigator.bluetooth) {
     setStatus('Web Bluetooth no disponible: usa Chrome Android por HTTPS', 'err');
@@ -1009,34 +1020,31 @@ async function connect() {
   try {
     device = await navigator.bluetooth.requestDevice({ filters: [{ services: [FTMS_SERVICE] }] });
     device.addEventListener('gattserverdisconnected', onDisconnected);
-    const server = await device.gatt.connect();
-    const service = await server.getPrimaryService(FTMS_SERVICE);
+    const server = await withBleTimeout(device.gatt.connect(), 'conexión Bluetooth');
+    const service = await withBleTimeout(server.getPrimaryService(FTMS_SERVICE), 'servicio FTMS');
     setStatus('Preparando control de la cinta…');
-    control = await service.getCharacteristic(CONTROL_POINT_CHAR);
-    await control.startNotifications();
-    control.addEventListener('characteristicvaluechanged', onControlResponse);
+    const point = await withBleTimeout(service.getCharacteristic(CONTROL_POINT_CHAR), 'buscar el control FTMS');
+    await withBleTimeout(point.startNotifications(), 'activar las respuestas del control FTMS');
     if (!device.gatt.connected) return;
-    const state = await requestControl();
-    if (!device.gatt.connected || !control) return;
-    if (state === 'rechazado' || state === 'error')
-      throw new Error('la cinta no concedió el control FTMS');
-    if (state === 'sin respuesta') hasControl = true;
+    point.addEventListener('characteristicvaluechanged', onControlResponse);
+    control = point;
     setStatus('Conectada: ' + (device.name || 'cinta'), 'ok');
     $('connect').hidden = true;
     $('disconnect').hidden = false;
     $('start').disabled = false;
     // La distancia real es opcional y no debe bloquear el botón Iniciar.
-    const connectedControl = control;
     service.getCharacteristic(TREADMILL_DATA_CHAR).then(async tdata => {
+      if (control !== point) return;
       await tdata.startNotifications();
-      if (control === connectedControl)
+      if (control === point)
         tdata.addEventListener('characteristicvaluechanged', onTreadmillData);
     }).catch(() => {});
   } catch (e) {
     console.error(e);
-    if (device && device.gatt.connected) {
+    if (device) {
       device.removeEventListener('gattserverdisconnected', onDisconnected);
       device.gatt.disconnect();
+      device = null;
     }
     onDisconnected();
     setStatus('Error al conectar o preparar el control FTMS: ' + e.message, 'err');
@@ -1058,7 +1066,7 @@ function onDisconnected() {
   releaseWake();
   hasControl = false;
   control = null;
-  pendingControl = null;
+  if (pendingControl) pendingControl('error');
   realBase = null;
   realOffset = 0;
   realDist = 0;
@@ -1146,39 +1154,45 @@ function onTreadmillData(e) {
 // Pide control y espera la respuesta (como mucho `ms`). Devuelve 'ok',
 // 'rechazado', 'error' o 'sin respuesta' (muchas cintas lo conceden sin notificar).
 async function requestControl(ms = 1200) {
-  if (!control) return 'sin respuesta';
+  if (!control) return 'error';
   if (hasControl) return 'ok';
-  let done;
+  let done, timer;
   const response = new Promise(resolve => {
-    let t;
-    done = state => { clearTimeout(t); if (pendingControl === done) pendingControl = null; resolve(state); };
-    t = setTimeout(() => done('sin respuesta'), ms);
-    pendingControl = done;
+    done = resolve;
   });
+  pendingControl = done;
   try {
-    await control.writeValue(new Uint8Array([0x00]));
-  } catch (e) {
-    done('error');
-    return 'error';
+    await withBleTimeout(control.writeValue(new Uint8Array([0x00])), 'solicitar el control FTMS');
+    timer = setTimeout(() => done('sin respuesta'), ms);
+    return await response;
+  } finally {
+    clearTimeout(timer);
+    if (pendingControl === done) pendingControl = null;
   }
-  return response;
 }
 
-async function sendCommand(bytes) {
-  if (!control) return false;
+async function sendCommand(bytes, startAttempt) {
+  const point = control;
+  if (!point) return false;
   try {
     // FTMS exige tener el control antes de cualquier procedimiento
     if (bytes[0] !== 0x00) {
       const state = await requestControl();
-      if (state === 'rechazado' || state === 'error') throw new Error('control no disponible');
+      if (control !== point) return false;
+      if (state === 'rechazado') return false; // onControlResponse muestra el motivo
+      if (state === 'error') return false;
       // sin respuesta: se asume concedido; un rechazo posterior lo corrige
       if (state === 'sin respuesta') hasControl = true;
     }
-    await control.writeValue(new Uint8Array(bytes));
+    if (startAttempt && starting !== startAttempt) return false;
+    const write = point.writeValue(new Uint8Array(bytes));
+    if (startAttempt) await withBleTimeout(write, 'enviar el arranque a la cinta');
+    else await write;
     return true;
   } catch (e) {
     console.error('writeValue', e);
-    if (control) setStatus('Error enviando comando: ' + e.message, 'err');
+    if (control !== point) return false;
+    setStatus('Error enviando comando: ' + e.message, 'err');
     hasControl = false;
     return false;
   }
@@ -1206,13 +1220,15 @@ async function start() {
 
   // reanudar desde pausa: la cinta está detenida, hay que arrancarla otra vez
   if (isPaused) {
-    starting = true;
+    const attempt = starting = {};
     realBase = null; // re-basar la distancia de la cinta al reanudar
     $('start').hidden = true;
     $('pause').hidden = true;
     $('stop').hidden = false; // Detener cancela la reanudación
     $('delta').textContent = 'Reanudando cinta...';
-    if (!await sendCommand([0x07])) { // Start or Resume
+    const resumed = await sendCommand([0x07], attempt); // Start or Resume
+    if (starting !== attempt) return;
+    if (!resumed) {
       starting = false;
       $('start').hidden = false;
       $('pause').hidden = true;
@@ -1221,7 +1237,7 @@ async function start() {
       return;
     }
     await new Promise(r => setTimeout(r, START_DELAY_MS));
-    if (!starting) return; // cancelado con Detener
+    if (starting !== attempt) return; // cancelado con Detener
     starting = false;
     if (!control) return stopSession('Detenido');
     running = true;
@@ -1269,11 +1285,13 @@ async function start() {
   $('stop').hidden = false; // durante el arranque, Detener cancela
   for (const m of [30, 60, 90, 120]) $('m' + m).disabled = true;
 
-  starting = true;
-  if (!await sendCommand([0x07])) { starting = false; return stopSession('Detenido'); } // Start or Resume
+  const attempt = starting = {};
+  const started = await sendCommand([0x07], attempt); // Start or Resume
+  if (starting !== attempt) return;
+  if (!started) return stopSession('No se pudo iniciar la cinta');
   await keepAwake();
   await new Promise(r => setTimeout(r, START_DELAY_MS));
-  if (!starting) return;                        // cancelado con Detener
+  if (starting !== attempt) return;             // cancelado con Detener
   starting = false;
   if (!control) return stopSession('Detenido');
 
