@@ -431,6 +431,7 @@
     </button>
   </header>
   <p class="sub" id="phase">5.4 km/h · 2 min &nbsp;→&nbsp; 8.6 km/h · 1 min &nbsp;·&nbsp; repetir</p>
+  <p class="sub" id="appVersion"></p>
 
   <div class="card">
     <div class="row">
@@ -554,6 +555,7 @@
 
 <script>
 // FTMS (Fitness Machine Service)
+const APP_VERSION = 'v10'; // visible bajo el título; debe coincidir con CACHE en sw.js
 const FTMS_SERVICE = 0x1826;
 const TREADMILL_DATA_CHAR = 0x2acd;
 const CONTROL_POINT_CHAR = 0x2ad9;
@@ -999,6 +1001,22 @@ function toggleMute() {
 }
 
 // --- BLE ---
+// Cada paso BLE va acotado: si la cinta (o Chrome) deja una operación en el
+// aire, la conexión falla nombrando el paso, se corta el enlace GATT y se
+// puede reintentar, en vez de quedarse en «Conectando…» para siempre. La
+// operación subyacente no se puede cancelar, pero desconectar reinicia el
+// enlace. El selector de dispositivo no lleva plazo: espera al usuario.
+async function withBleTimeout(operation, step, ms = 5000) {
+  let timer;
+  try {
+    return await Promise.race([operation, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Tiempo agotado: ' + step)), ms);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function connect() {
   if (!navigator.bluetooth) {
     setStatus('Web Bluetooth no disponible: usa Chrome Android por HTTPS', 'err');
@@ -1009,13 +1027,17 @@ async function connect() {
   try {
     device = await navigator.bluetooth.requestDevice({ filters: [{ services: [FTMS_SERVICE] }] });
     device.addEventListener('gattserverdisconnected', onDisconnected);
-    const server = await device.gatt.connect();
-    const service = await server.getPrimaryService(FTMS_SERVICE);
+    const server = await withBleTimeout(device.gatt.connect(), 'conexión Bluetooth', 10000);
+    const service = await withBleTimeout(server.getPrimaryService(FTMS_SERVICE), 'servicio FTMS', 10000);
+    setStatus('Preparando control de la cinta…');
     // Como en la versión del 14 de diciembre: descubrir Treadmill Data
-    // antes del Control Point, sin suscribirse durante la conexión.
-    const data = await service.getCharacteristic(TREADMILL_DATA_CHAR).catch(() => null);
-    const point = await service.getCharacteristic(CONTROL_POINT_CHAR);
-    await point.startNotifications();
+    // antes del Control Point, sin suscribirse durante la conexión. Es
+    // opcional: si su búsqueda se cuelga o falla, se sigue sin datos.
+    const data = await withBleTimeout(
+      service.getCharacteristic(TREADMILL_DATA_CHAR), 'buscar los datos de la cinta', 3000)
+      .catch(() => null);
+    const point = await withBleTimeout(service.getCharacteristic(CONTROL_POINT_CHAR), 'buscar el control FTMS');
+    await withBleTimeout(point.startNotifications(), 'activar las respuestas del control FTMS');
     if (!device.gatt.connected) return;
     point.addEventListener('characteristicvaluechanged', onControlResponse);
     control = point;
@@ -1133,11 +1155,11 @@ async function sendCommand(bytes, startAttempt) {
   if (!point) return false;
   try {
     if (bytes[0] !== 0x00 && !hasControl) {
-      await point.writeValue(new Uint8Array([0x00]));
+      await withBleTimeout(point.writeValue(new Uint8Array([0x00])), 'solicitar el control FTMS');
     }
     if (control !== point) return false;
     if (startAttempt && starting !== startAttempt) return false;
-    await point.writeValue(new Uint8Array(bytes));
+    await withBleTimeout(point.writeValue(new Uint8Array(bytes)), 'enviar comando a la cinta');
     return true;
   } catch (e) {
     console.error('writeValue', e);
@@ -1446,6 +1468,7 @@ $('m120').onclick = () => selectMinutes(120);
 // --- ajustes: tema visual, sonido y programa ---
 loadPrefs();
 loadScores();
+$('appVersion').textContent = APP_VERSION;
 applyTheme(theme);
 applySound(sound, false);
 applyTextSize(textSize);

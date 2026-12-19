@@ -1,4 +1,4 @@
-const CACHE = 'cachaloterunner-v9';
+const CACHE = 'cachaloterunner-v10';
 const SHELL = ['./', './index.html', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'];
 
