@@ -555,7 +555,7 @@
 
 <script>
 // FTMS (Fitness Machine Service)
-const APP_VERSION = 'v10'; // visible bajo el título; debe coincidir con CACHE en sw.js
+const APP_VERSION = 'v11'; // visible bajo el título; debe coincidir con CACHE en sw.js
 const FTMS_SERVICE = 0x1826;
 const TREADMILL_DATA_CHAR = 0x2acd;
 const CONTROL_POINT_CHAR = 0x2ad9;
@@ -1037,7 +1037,15 @@ async function connect() {
       service.getCharacteristic(TREADMILL_DATA_CHAR), 'buscar los datos de la cinta', 3000)
       .catch(() => null);
     const point = await withBleTimeout(service.getCharacteristic(CONTROL_POINT_CHAR), 'buscar el control FTMS');
-    await withBleTimeout(point.startNotifications(), 'activar las respuestas del control FTMS');
+    setStatus('Activando respuestas de la cinta…');
+    try {
+      await withBleTimeout(point.startNotifications(), 'activar las respuestas del control FTMS', 20000);
+    } catch (e) {
+      // La T900D tarda en confirmar este paso (a veces >20 s): no abortar la
+      // conexión. Los comandos por escritura funcionan igual y las
+      // indicaciones pueden llegar tarde; el listener se añade abajo.
+      console.error(e);
+    }
     if (!device.gatt.connected) return;
     point.addEventListener('characteristicvaluechanged', onControlResponse);
     control = point;
@@ -1154,12 +1162,15 @@ async function sendCommand(bytes, startAttempt) {
   const point = control;
   if (!point) return false;
   try {
+    // Sin plazo propio: las escrituras van en la cola GATT tras el CCCD del
+    // Control Point, que la T900D confirma tarde; un plazo corto las daría
+    // por fallidas en la app aunque la cinta las ejecute después.
     if (bytes[0] !== 0x00 && !hasControl) {
-      await withBleTimeout(point.writeValue(new Uint8Array([0x00])), 'solicitar el control FTMS');
+      await point.writeValue(new Uint8Array([0x00]));
     }
     if (control !== point) return false;
     if (startAttempt && starting !== startAttempt) return false;
-    await withBleTimeout(point.writeValue(new Uint8Array(bytes)), 'enviar comando a la cinta');
+    await point.writeValue(new Uint8Array(bytes));
     return true;
   } catch (e) {
     console.error('writeValue', e);

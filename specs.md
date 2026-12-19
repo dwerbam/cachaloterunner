@@ -43,7 +43,7 @@ la app envía los comandos de control y muestra el estado en pantalla grande.
 | ID | Requisito |
 |----|-----------|
 | RF-1 | Seleccionar duración total: 30, 60, 90 o 120 minutos (10, 20, 30 o 40 ciclos con el programa por defecto). |
-| RF-2 | Conexión BLE: selección filtrada por servicio `0x1826`, conexión GATT, búsqueda de Treadmill Data (opcional) y suscripción al Control Point. Al terminar la suscripción se habilita Iniciar y se escribe `Request Control`. Los datos de distancia se suscriben después de escribir la primera velocidad. Cada paso BLE tiene plazo (`withBleTimeout`: 10 s conexión/servicio, 5 s características/respuestas/escrituras, 3 s búsqueda de datos opcionales): si se agota, se corta el enlace GATT, el error nombra el paso («Tiempo agotado: …») y se puede reintentar, en vez de quedarse en «Conectando…». El selector de dispositivo no tiene plazo (espera al usuario). En la conexión, el estado muestra «Preparando control de la cinta…» tras abrir el servicio. |
+| RF-2 | Conexión BLE: selección filtrada por servicio `0x1826`, conexión GATT, búsqueda de Treadmill Data (opcional) y suscripción al Control Point. Al terminar la suscripción se habilita Iniciar y se escribe `Request Control`. Los datos de distancia se suscriben después de escribir la primera velocidad. Los pasos de conexión tienen plazo (`withBleTimeout`: 10 s conexión/servicio, 5 s características, 3 s búsqueda de datos opcionales): si se agota, se corta el enlace GATT, el error nombra el paso («Tiempo agotado: …») y se puede reintentar, en vez de quedarse en «Conectando…». Excepción: activar las respuestas del Control Point (20 s) es no fatal — la T900D tarda en confirmarlo y los comandos por escritura funcionan igual; agotado el plazo se sigue adelante y las indicaciones pueden llegar tarde. Las escrituras de `sendCommand` no llevan plazo propio (van en cola GATT tras ese CCCD). El selector de dispositivo no tiene plazo (espera al usuario). En la conexión, el estado muestra «Preparando control de la cinta…» tras abrir el servicio y «Activando respuestas de la cinta…» al suscribir el Control Point. |
 | RF-3 | Programa por defecto: 5.4 km/h × 2 min alternado con 8.6 km/h × 1 min, repitiendo hasta agotar el tiempo. El último bloque se recorta para completar exactamente la duración. Los valores son editables con presets o a mano (§6-ter). |
 | RF-4 | Envío de velocidad objetivo en cada cambio de tramo y reenvío periódico cada `REASSERT_MS` (15 s) por si la cinta pierde el objetivo. |
 | RF-5 | Retraso inicial `START_DELAY_MS` (1.5 s): tras enviar Start, la cinta arranca antes de que comience el cronómetro del tramo 1. Durante ese lapso el estado es "Arrancando" y **Detener cancela** el arranque. |
@@ -126,8 +126,8 @@ parámetro `0x01` de Stop significa "stop" (no "pause").
 - `op 0x00, res 0x01` marca el control obtenido (`hasControl`).
 - Cualquier `result ≠ 0x01` muestra "Comando rechazado (0xNN)" y pone
   `hasControl = false`.
-- Si un `writeValue` falla (o no responde en 5 s) se invalida el control y se reporta error.
-- Toda operación BLE de `connect()` y las escrituras de `sendCommand` van envueltas en `withBleTimeout(operación, paso, ms)`: al agotar el plazo se rechaza con «Tiempo agotado: <paso>». En `connect()` eso aborta la conexión, desconecta el GATT (la operación subyacente no se puede cancelar; al cortar el enlace queda reiniciado) y deja reintentar. La búsqueda de Treadmill Data (opcional, 3 s) agotada o fallida se ignora y se sigue sin datos. El `requestDevice` no lleva plazo.
+- Si un `writeValue` falla se invalida el control y se reporta error.
+- Los pasos de `connect()` van envueltos en `withBleTimeout(operación, paso, ms)`: al agotar el plazo se rechaza con «Tiempo agotado: <paso>», eso aborta la conexión, desconecta el GATT (la operación subyacente no se puede cancelar; al cortar el enlace queda reiniciado) y deja reintentar. Dos excepciones no fatales: la búsqueda de Treadmill Data (opcional, 3 s) agotada o fallida se ignora y se sigue sin datos; y activar las respuestas del Control Point (`startNotifications`, 20 s) agotado o fallido se registra y se sigue adelante — la T900D tarda en confirmar ese CCCD (verificado en máquina: >5 s siempre), los comandos por escritura funcionan igual y el listener de indicaciones se añade igualmente. Las escrituras de `sendCommand` no llevan plazo: van en la cola GATT tras el CCCD y un plazo corto las daría por fallidas en la app aunque la cinta las ejecute después. El `requestDevice` no lleva plazo.
 - Las notificaciones de Treadmill Data se ignoran si el paquete está truncado o
   no trae el bit de distancia.
 
@@ -323,8 +323,8 @@ En el diálogo de ajustes, sección **Entrenamiento**:
 | `PRESETS` | Suave / Actual / Fuerte | Atajos del editor de entrenamiento (§6-ter). |
 | `START_DELAY_MS` | 1500 | Espera entre Start y el inicio del cronómetro. |
 | `REASSERT_MS` | 15000 | Reenvío de velocidad objetivo. |
-| `withBleTimeout` (plazos BLE) | 10000 / 5000 / 3000 ms | Plazo por paso BLE en conexión y escrituras: conexión y servicio FTMS, resto de pasos, búsqueda opcional de Treadmill Data. |
-| `APP_VERSION` | `v10` | Versión visible bajo el título (`#appVersion`), para comprobar qué despliegue está instalado. Debe coincidir con `CACHE` en `sw.js`. |
+| `withBleTimeout` (plazos BLE) | 10000 / 5000 / 3000 / 20000 ms | Plazos en conexión: conexión y servicio FTMS (10 s), características (5 s), búsqueda opcional de Treadmill Data (3 s) y activación de respuestas del Control Point (20 s, no fatal). |
+| `APP_VERSION` | `v11` | Versión visible bajo el título (`#appVersion`), para comprobar qué despliegue está instalado. Debe coincidir con `CACHE` en `sw.js`. |
 | `LEVEL_EVERY` | 4 | Tramos completados por nivel (gamificación). |
 
 ## 8. Requisitos no funcionales
@@ -380,7 +380,8 @@ En el diálogo de ajustes, sección **Entrenamiento**:
   `index.html` (el mini script del `<head>` no se ejecuta) y lo ejecuta con un DOM
   falso y un `AudioContext` simulado. Prueba la secuencia de conexión y arranque,
   la activación posterior de los datos opcionales, la conexión sin esos datos y un
-  paso BLE colgado (plazo agotado: error con el paso, enlace cortado y reintento),
+  activación de respuestas del Control Point colgada (plazo agotado: la conexión
+  sigue adelante, habilita Iniciar y no corta el enlace),
   la selección y finalización de 90/120 min, y la distancia real (base, pausa,
   reanudación, reset del contador de la cinta), el orden `Request Control` →
   comando, la codificación de `Set Target Speed`, las transiciones de estado

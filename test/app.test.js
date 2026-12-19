@@ -276,8 +276,9 @@ const kmText = () => els.kmReal.textContent;
     'control FTMS ausente mantiene Iniciar deshabilitado y permite reintentar');
   ok(els.status.textContent.includes('control FTMS'), 'error de control visible: ' + els.status.textContent);
 
-  // Un paso BLE que nunca responde no debe dejar la conexión colgada: hay
-  // plazo, se nombra el paso, se corta el enlace y se puede reintentar.
+  // Activar las respuestas del Control Point puede no confirmar nunca en la
+  // T900D (tarda >20 s): ese paso no debe abortar la conexión, que sigue
+  // adelante e habilita Iniciar con el enlace intacto.
   controlPoint.startNotifications = () => new Promise(() => {});
   service.getCharacteristic = async uuid => uuid === 0x2ad9 ? controlPoint : dataPoint;
   treadmill.gatt.connected = true;
@@ -286,11 +287,11 @@ const kmText = () => els.kmReal.textContent;
   await ctx.connect();
   ctx.setTimeout = normalTimeout;
   controlPoint.startNotifications = async () => {};
-  ok(els.start.disabled && !els.connect.hidden && !els.connect.disabled,
-    'paso BLE colgado: Iniciar deshabilitado y botón Conectar recuperado');
-  ok(els.status.textContent.includes('Tiempo agotado: activar las respuestas del control FTMS'),
-    'paso BLE colgado: el error nombra el paso: ' + els.status.textContent);
-  ok(!treadmill.gatt.connected, 'paso BLE colgado: enlace GATT cortado para reintentar');
+  ok(!els.start.disabled && els.connect.hidden && !els.disconnect.hidden,
+    'respuestas colgadas: la conexión sigue adelante e habilita Iniciar');
+  ok(els.status.textContent.includes('Conectada'),
+    'respuestas colgadas: estado conectada: ' + els.status.textContent);
+  ok(treadmill.gatt.connected, 'respuestas colgadas: enlace GATT intacto');
   ctx.onDisconnected();
 
   // Las cuatro duraciones generan el calendario y filtran récords por separado.
